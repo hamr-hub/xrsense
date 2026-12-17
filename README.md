@@ -26,7 +26,7 @@ XRSense 从零实现了一条可运行、可复现、可审计的 WiFi 感知流
 - **DSP 与检测**：滑动窗口特征、空白基线噪声标定、运动估计、存在迟滞状态机、kNN 区域分类与时间块留出评估。
 - **T1 · 频谱 IQ**（可选内核模块）：MT7996 SPECTRUM UNI 命令抓取基带 IQ（debugfs → relay TLV → 用户态 FFT/动态谱），配套可复现的 Docker 交叉编译、vermagic 强校验、重启安装与回滚脚本。
 - **Web 分析台**：6 个视图（总览 / 实时信号 / 房间与定位 / 事件记录 / 数据与回放 / 系统设置），零 CDN、零构建依赖，离线可用。
-- **完整自检**：27 项 pytest + 合成端到端 `SELFTEST PASS`（校准 → 训练 → 存在/区域跟踪），真实采集 40 s 静默 fixture（MAC 已匿名化）回归。
+- **完整自检**：28 项 pytest + 合成端到端 `SELFTEST PASS`（校准 → 训练 → 存在/区域跟踪），真实采集 40 s 静默 fixture（MAC 已匿名化）回归。
 
 > 本项目是**工程与研究导向的开源参考实现**，不是医疗、安防或人身识别产品。请先读[能力与边界](#能力与边界诚实声明)。
 
@@ -58,7 +58,7 @@ XRSense 从零实现了一条可运行、可复现、可审计的 WiFi 感知流
 - ❌ 跨房间穿墙高精度定位；单路由器只有区域级粒度
 - ❌ 合成数据的精度指标不可外推到真实环境；T1 频谱 IQ 尚未做人物感知的精度标定
 
-详细限制、校准流程与参数说明见 [`docs/calibration_and_limits.md`](docs/calibration_and_limits.md)；算法与数据流见 [`docs/architecture.md`](docs/architecture.md)。
+详细限制、校准流程与参数说明见 [`docs/calibration_and_limits.md`](docs/calibration_and_limits.md)；算法与数据流见 [`docs/architecture.md`](docs/architecture.md)；能力分级、物理上限与 CSI/UWB/mmWave/视觉路线对比见 [`docs/wifi_sensing_capabilities.md`](docs/wifi_sensing_capabilities.md)。
 
 ## 快速开始
 
@@ -89,7 +89,7 @@ scripts/run_server.sh --host 0.0.0.0 --port 8765   # 然后访问 http://<本机
 ### 自检与测试
 
 ```bash
-scripts/run_tests.sh        # pytest（27 项，约 10 s，不触碰路由器）
+scripts/run_tests.sh        # pytest（28 项，约 10 s，不触碰路由器）
 scripts/selftest.sh         # 合成端到端（校准→训练→存在/区域跟踪），约 95 s
 ```
 
@@ -156,9 +156,9 @@ PYTHONPATH=backend python -m xrs.cli iq-analyze examples/iq/my-dump.dump
 backend/xrs/       采集器（router_ssh/simulator/replay）、特征、kNN、检测器、管线、API、IQ 分析、自检、CLI
 web/               index.html · css/styles.css · js/app.js · js/charts.js（零依赖）
 firmware/          patches/（原始 RFC + 重基 OpenWrt 补丁）· docker/ · scripts/ · README.md
-docs/              architecture.md · calibration_and_limits.md · assets/readme-hero.jpg
+docs/              architecture.md · calibration_and_limits.md · wifi_sensing_capabilities.md · assets/readme-hero.jpg
 examples/iq/       真实抓取的 IQ dump + 说明
-tests/             27 个 pytest 用例 + 40 s 静默真实采集 fixture（MAC 已匿名化）
+tests/             28 个 pytest 用例 + 40 s 静默真实采集 fixture（MAC 已匿名化）
 scripts/           run_server.sh · run_tests.sh · selftest.sh
 data/              运行时数据（SQLite、zones.json、recordings/）—— 已 gitignore，默认 72 h 清理原始样本
 ```
@@ -184,7 +184,7 @@ data/              运行时数据（SQLite、zones.json、recordings/）—— 
 
 ## English Overview
 
-XRSense turns a single XR1710G (MediaTek MT7996AV) router into a reproducible WiFi sensing station. It collects read-only link telemetry over SSH (`iw station dump`), performs calibrated motion/presence detection and zone-level localization (kNN with time-block holdout), and ships a zero-dependency Web console (FastAPI + SQLite + NumPy backend). An optional kernel patch adds MT7996 spectrum IQ capture via debugfs/relay TLV with reproducible Docker cross-compilation and reboot-based install/rollback. The project is an engineering/research reference, **not** a medical or security product: it does not do breathing/heart-rate/fall detection, identity recognition, continuous tracking, or animal classification, and synthetic accuracy is explicitly labeled and never presented as real-world accuracy.
+XRSense turns a single XR1710G (MediaTek MT7996AV) router into a reproducible WiFi sensing station. It collects read-only link telemetry over SSH (`iw station dump`), performs calibrated motion/presence detection and zone-level localization (kNN with time-block holdout), and ships a zero-dependency Web console (FastAPI + SQLite + NumPy backend). An optional kernel patch adds MT7996 spectrum IQ capture via debugfs/relay TLV with reproducible Docker cross-compilation and reboot-based install/rollback. The project is an engineering/research reference, **not** a medical or security product: it does not do breathing/heart-rate/fall detection, identity recognition, continuous tracking, or animal classification, and synthetic accuracy is explicitly labeled and never presented as real-world accuracy. For the physics limits and a comparison of WiFi CSI, UWB, mmWave and vision approaches (including why facial features are out of scope), see [`docs/wifi_sensing_capabilities.md`](docs/wifi_sensing_capabilities.md).
 
 ## 许可证与致谢
 

@@ -4,6 +4,20 @@ All notable changes to XRSense are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `docs/wifi_sensing_capabilities.md`: capability levels, physical limits
+  (bandwidth/wavelength), T0/T1/CSI comparison and WiFi CSI vs UWB/mmWave/vision
+  trade-offs, including why facial features are out of scope.
+- Regression test and CI check for the 2048-sample IQ dump.
+
+### Fixed
+
+- `xrs.cli iq-analyze` now emits complete, valid JSON for large spectrum
+  dumps (previously truncated at 8000 characters).
+
 ## [1.0.0] - 2026-12-17
 
 ### Added

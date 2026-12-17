@@ -42,11 +42,11 @@
 
 ## 4. 已验证的结果（可复现）
 
-- 单元/接口测试：`scripts/run_tests.sh` → **27 passed**（采集解析、检测器、区域模型、IQ 解析/FFT、FastAPI 全流程、空白基线标定）。
+- 单元/接口测试：`scripts/run_tests.sh` → **28 passed**（采集解析、检测器、区域模型、IQ 解析/FFT、FastAPI 全流程、空白基线标定）。
 - 合成端到端自检：`scripts/selftest.sh`（约 95 s）→ `SELFTEST PASS`：
   - 4 类校准（empty/zoneA/zoneB/zoneC）留出准确率 0.875（time-block holdout，19 个窗口）；
   - 观察阶段：presence_start=1、presence_end=1、zone_change=4；
-  - presence recall(occupied)=1.00，empty specificity=1.00，zone accuracy=1.00。
+  - presence recall(occupied)=1.00，empty specificity=1.00；zone accuracy 为 0.72–1.00（多次独立运行受实时调度抖动影响，自检通过阈值为 ≥0.60；zone_known 与 zone accuracy 同值）。
 - 合成源写实校准（API 端到端，7 s/类，模拟器钉在所选区域）：4 类留出准确率 100%（n_eval=8）。
 - 真实路由器实时采集（只读）：`connected=True`、`polls` 稳定增长、`rate≈10 Hz`、通道 5180 MHz / 160 MHz、2 个站点（1 活跃 1 休眠），活跃站 z≈0.9、休眠站 z=0（被排除）。
 - 真实 40 s 静默 fixture 空白基线标定：未标定运动中位数 0.74（p90 2.23）→ 标定后 0.38（p90 0.86, max 0.96）。
