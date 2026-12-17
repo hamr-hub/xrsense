@@ -50,6 +50,15 @@ jobs:
           assert res["dropped"] == 0, res
           assert res["meta"]["center_freq_mhz"] == 5250, res
           print("IQ sample OK:", res["n_captures"], "captures,", res["meta"]["n_samples"], "samples each")
+          out2 = subprocess.check_output([
+              sys.executable, "-m", "xrs.cli", "iq-analyze",
+              "examples/iq/iq-live-5g-20m-2048.dump",
+          ], env={**__import__("os").environ, "PYTHONPATH": "backend"}, text=True)
+          res2 = json.loads(out2)
+          assert res2["n_captures"] == 4, res2
+          assert res2["dropped"] == 0, res2
+          assert len(res2["mean_spectrum_db"]) == 2048, res2
+          print("IQ 2048 sample OK:", res2["n_captures"], "captures,", res2["meta"]["n_samples"], "samples each")
           PY
 
       - name: Synthetic end-to-end selftest

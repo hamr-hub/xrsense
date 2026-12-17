@@ -72,7 +72,7 @@ def cmd_iq(args) -> int:
     from .iq import analyze_captures, load_dump
     caps = load_dump(args.path)
     res = analyze_captures(caps)
-    print(json.dumps(res, ensure_ascii=False, indent=2)[:8000])
+    print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0
 
 

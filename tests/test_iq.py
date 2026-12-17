@@ -1,4 +1,9 @@
+import json
+import os
 import struct
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -77,3 +82,21 @@ def test_analyze_captures_static_vs_dynamic():
 
 def test_analyze_empty():
     assert analyze_captures([]) == {"n_captures": 0}
+
+
+def test_cli_iq_analyze_2048_dump_is_valid_json():
+    """Large spectrum output must stay valid JSON (no truncation)."""
+    root = Path(__file__).resolve().parents[1]
+    dump = root / "examples" / "iq" / "iq-live-5g-20m-2048.dump"
+    out = subprocess.check_output(
+        [sys.executable, "-m", "xrs.cli", "iq-analyze", str(dump)],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root / "backend")},
+        text=True,
+    )
+    res = json.loads(out)
+    assert res["n_captures"] == 4
+    assert res["dropped"] == 0
+    assert len(res["mean_spectrum_db"]) == 2048
+    assert len(res["freqs_mhz"]) == 2048
+    assert res["meta"]["n_samples"] == 2048
