@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest + IQ analyze + selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Unit and API tests
+        run: bash scripts/run_tests.sh
+
+      - name: IQ TLV + FFT analysis on real sample
+        run: |
+          PYTHONPATH=backend python - <<'PY'
+          import json, subprocess, sys
+          out = subprocess.check_output([
+              sys.executable, "-m", "xrs.cli", "iq-analyze",
+              "examples/iq/iq-live-5g-20m.dump",
+          ], env={**__import__("os").environ, "PYTHONPATH": "backend"}, text=True)
+          res = json.loads(out)
+          assert res["n_captures"] == 4, res
+          assert res["dropped"] == 0, res
+          assert res["meta"]["center_freq_mhz"] == 5250, res
+          print("IQ sample OK:", res["n_captures"], "captures,", res["meta"]["n_samples"], "samples each")
+          PY
+
+      - name: Synthetic end-to-end selftest
+        run: bash scripts/selftest.sh

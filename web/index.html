@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>XRSense · XR1710G WiFi 感知分析台</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">XR</div>
+        <div>
+          <div class="brand-name">XRSense</div>
+          <div class="brand-sub">XR1710G WiFi 感知分析台</div>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <a href="#/overview" data-view="overview"><span class="nav-ico">◎</span>总览</a>
+        <a href="#/live" data-view="live"><span class="nav-ico">∿</span>实时信号</a>
+        <a href="#/room" data-view="room"><span class="nav-ico">▦</span>房间与定位</a>
+        <a href="#/events" data-view="events"><span class="nav-ico">⚑</span>事件记录</a>
+        <a href="#/data" data-view="data"><span class="nav-ico">⇄</span>数据与回放</a>
+        <a href="#/system" data-view="system"><span class="nav-ico">⚙</span>系统设置</a>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="conn-row"><span id="sb-dot" class="dot"></span><span id="sb-source">连接中…</span></div>
+        <div class="muted small" id="sb-router">路由器 —</div>
+        <div class="muted small" id="sb-uptime">运行 —</div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="page-title">总览</h1>
+          <span id="source-badge" class="badge badge-idle">空闲</span>
+          <span id="ws-badge" class="badge badge-warn">未连接</span>
+        </div>
+        <div class="topbar-right">
+          <span id="clock" class="mono muted">—</span>
+        </div>
+      </header>
+      <div id="synthetic-banner" class="banner banner-syn hidden">
+        ⚠ 当前为合成模拟数据（synthetic），仅用于功能演示与开发验证，不代表真实硬件精度。
+      </div>
+      <div id="cal-banner" class="banner banner-cal hidden"></div>
+      <main id="view" class="view"></main>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root"></div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+XRSense
+-------
+
+Copyright (c) 2026 XRSense contributors
+
+Unless otherwise stated, the original source code, Web UI, scripts and
+documentation in this repository are licensed under the MIT License
+(see LICENSE).
+
+Upstream firmware patch attribution
+-----------------------------------
+
+The files under `firmware/patches/` are derived from the Linux kernel mt76
+patch series posted as RFC v2 on LKML:
+
+  * "wifi: make ath spectrum capture format reusable"
+    (Benjamin Koerner)
+  * "wifi: mt76: mt7996: spectrum IQ capture"
+    (Harshal Gohel, Benjamin Koerner)
+
+Original patch files are kept as posted (`0000-...patch`, `0001-...-v2.patch`).
+The OpenWrt/6.18.60 rebased patch
+(`openwrt-mt76/999zzz-wifi-mt76-mt7996-spectrum-iq-capture.patch`) is a
+derivative of the upstream series, adapted to mt76 commit
+0936617dc529ff9da0385221d3fa6de732231177 and kernel 6.18.60, with the
+6.18.60 compatibility fix and the MCU spectrum event dispatch fix documented
+in firmware/README.md.
+
+License notices retained from upstream:
+
+  * New spectrum files in the upstream mt76 patch are marked
+    `SPDX-License-Identifier: BSD-3-Clause-Clear`.
+  * The Linux mt76 driver is Dual BSD/GPL (`MODULE_LICENSE("Dual BSD/GPL")`)
+    and its source files carry SPDX identifiers such as BSD-3-Clause-Clear.
+  * The shared TLV header in the first patch is marked
+    `SPDX-License-Identifier: ISC`.
+
+These firmware patch files remain under their respective upstream licenses
+and are not relicensed by the project's MIT license.
+
+ImmortalWrt, OpenWrt, the Linux kernel and mt76 are independent projects.
+This repository does not vendor their source trees; build scripts fetch them
+at the pinned commit at build time. XR1710G / MediaTek MT7996 are trademarks
+of their respective owners and are used only for descriptive purposes.
+
+Data and screenshots
+--------------------
+
+`docs/assets/readme-hero.jpg` is a cropped screenshot of this project's own
+Web UI, captured from a demo page. It contains no real MAC addresses, SSIDs
+or account information.
+
+`tests/fixtures/live_quiet_40s.jsonl` is a 40-second real capture of router
+link telemetry. All station MAC addresses were replaced with RFC 7042
+locally administered placeholders (`02:00:00:00:00:0x`) before publication.
+
+`examples/iq/*.dump` are spectrum IQ samples recorded with the project's own
+kernel module. They contain baseband samples and timing metadata only (no MAC
+addresses, network identifiers or payload data).

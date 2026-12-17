@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a reproducible problem with XRSense
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please remove any real MAC addresses, SSIDs,
+        IP addresses, keys or personal data from logs, screenshots and config.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Expected vs actual behavior, including exact error messages.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. XRS_SOURCE=...
+        2. Open view / call endpoint...
+        3. See error...
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Python version, commit/version
+      placeholder: "macOS 15 / Ubuntu 24.04, Python 3.12, commit abc1234"
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Data source
+      options:
+        - live (SSH to router)
+        - synthetic
+        - replay
+        - idle
+        - not applicable
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - backend / API
+        - Web UI
+        - calibration / model
+        - firmware T1 (kernel module / IQ)
+        - tests / CI
+        - docs
+        - other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs (optional)
+      description: Redact MAC addresses, IPs, SSIDs, tokens and usernames.
+      render: text

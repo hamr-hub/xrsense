@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement or new capability
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do and what is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, API/UI changes, and alternatives considered.
+    validations:
+      required: true
+  - type: checkboxes
+    id: honesty
+    attributes:
+      label: Honest boundaries
+      options:
+        - label: I understand XRSense only claims presence/motion/zone-level localization from link telemetry and does not claim breathing/heart-rate/fall/identity/continuous tracking without evidence.
+          required: true
+        - label: Any new fixtures/screenshots I provide will be anonymized (MACs, SSIDs, IPs, personal data removed).
+          required: true

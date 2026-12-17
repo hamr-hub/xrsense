@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to XRSense are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
+adheres to [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-17
+
+### Added
+
+- FastAPI + SQLite + NumPy backend: SSH link-telemetry collector (T0, read-only),
+  synthetic simulator, replay collector, DSP features, baseline noise
+  calibration, motion/presence/zone detectors, kNN classifier with time-block
+  holdout evaluation, REST/WebSocket API and CLI.
+- Zero-dependency Web console with six views: Overview, Live Signal, Rooms &
+  Localization, Events, Data & Replay, System Settings.
+- MT7996 spectrum IQ kernel patch (T1) rebased to mt76 `0936617d` / kernel
+  6.18.60, plus Docker cross-build, vermagic-checked install/rollback scripts
+  (copy + reboot), IQ capture script, TLV parser and FFT analyzer.
+- Synthetic end-to-end self-test (`SELFTEST PASS`) and 27 pytest tests,
+  including a 40-second real quiet-room fixture with anonymized MAC addresses.
+- Privacy-conscious docs, upstream attribution (`NOTICE`), MIT license,
+  contribution/security/conduct guides, CI workflow and issue templates.
+
+### Verified
+
+- Router module installed on a reference XR1710G (kernel 6.18.60) after
+  explicit authorization; `spectrum_*` debugfs nodes present; real IQ captures
+  (5 GHz / 20 MHz / 256 and 2048 samples × 4 frames, no dropped frames).
+- Pre-release privacy cleanup: personal LAN/SSID details removed from docs
+  and defaults; fixture MACs replaced with locally administered placeholders;
+  screenshot cropped and metadata stripped before publication.

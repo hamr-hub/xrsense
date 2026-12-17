@@ -1,0 +1,264 @@
+To be able to reuse the TLV-based spectrum capture format used for the
+spectral scan feature of ath wifi driver family, move definitions to a
+common header file and replace ath-specific naming.
+
+Signed-off-by: Benjamin Koerner <bk at simonwunderlich.de>
+---
+ MAINTAINERS                                      |  2 ++
+ drivers/net/wireless/ath/ath10k/spectral.c       |  4 +--
+ drivers/net/wireless/ath/ath11k/spectral.c       |  4 +--
+ drivers/net/wireless/ath/ath9k/common-spectral.c | 14 +++++------
+ drivers/net/wireless/ath/ath9k/debug.h           |  2 +-
+ drivers/net/wireless/ath/spectral_common.h       | 31 +++++-------------------
+ include/net/spectrum.h                           | 24 ++++++++++++++++++
+ 7 files changed, 44 insertions(+), 37 deletions(-)
+
+diff --git a/MAINTAINERS b/MAINTAINERS
+index 4d56a30eb0e7..65e7307dff4a 100644
+--- a/MAINTAINERS
++++ b/MAINTAINERS
+@@ -123,6 +123,7 @@ F:	include/linux/ieee80211.h
+ F:	include/net/cfg80211.h
+ F:	include/net/ieee80211_radiotap.h
+ F:	include/net/iw_handler.h
++F:	include/net/spectrum.h
+ F:	include/net/wext.h
+ F:	include/uapi/linux/nl80211.h
+ N:	include/uapi/linux/nl80211-.*
+@@ -19639,6 +19640,7 @@ X:	include/net/cfg80211.h
+ X:	include/net/ieee80211_radiotap.h
+ X:	include/net/iw_handler.h
+ X:	include/net/mac80211.h
++X:	include/net/spectrum.h
+ X:	include/net/wext.h
+ X:	net/9p/
+ X:	net/batman-adv/
+diff --git a/drivers/net/wireless/ath/ath10k/spectral.c b/drivers/net/wireless/ath/ath10k/spectral.c
+index 2240994390ed..5616c9c3d149 100644
+--- a/drivers/net/wireless/ath/ath10k/spectral.c
++++ b/drivers/net/wireless/ath/ath10k/spectral.c
+@@ -9,7 +9,7 @@
+ #include "wmi-ops.h"
+ 
+ static void send_fft_sample(struct ath10k *ar,
+-			    const struct fft_sample_tlv *fft_sample_tlv)
++			    const struct spectrum_capture_tlv *fft_sample_tlv)
+ {
+ 	int length;
+ 
+@@ -82,7 +82,7 @@ int ath10k_spectral_process_fft(struct ath10k *ar,
+ 	reg0 = __le32_to_cpu(fftr->reg0);
+ 	reg1 = __le32_to_cpu(fftr->reg1);
+ 
+-	length = sizeof(*fft_sample) - sizeof(struct fft_sample_tlv) + bin_len;
++	length = sizeof(*fft_sample) - sizeof(struct spectrum_capture_tlv) + bin_len;
+ 	fft_sample->tlv.type = ATH_FFT_SAMPLE_ATH10K;
+ 	fft_sample->tlv.length = __cpu_to_be16(length);
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/spectral.c b/drivers/net/wireless/ath/ath11k/spectral.c
+index 03af39071839..b69a85ee0b36 100644
+--- a/drivers/net/wireless/ath/ath11k/spectral.c
++++ b/drivers/net/wireless/ath/ath11k/spectral.c
+@@ -646,7 +646,7 @@ int ath11k_spectral_process_fft(struct ath11k *ar,
+ 		return -EINVAL;
+ 	}
+ 
+-	length = sizeof(*fft_sample) - sizeof(struct fft_sample_tlv) + num_bins;
++	length = sizeof(*fft_sample) - sizeof(struct spectrum_capture_tlv) + num_bins;
+ 	fft_sample->tlv.type = ATH_FFT_SAMPLE_ATH11K;
+ 	fft_sample->tlv.length = __cpu_to_be16(length);
+ 
+@@ -686,7 +686,7 @@ int ath11k_spectral_process_fft(struct ath11k *ar,
+ 
+ 	if (ar->spectral.rfs_scan)
+ 		relay_write(ar->spectral.rfs_scan, fft_sample,
+-			    length + sizeof(struct fft_sample_tlv));
++			    length + sizeof(struct spectrum_capture_tlv));
+ 
+ 	return 0;
+ }
+diff --git a/drivers/net/wireless/ath/ath9k/common-spectral.c b/drivers/net/wireless/ath/ath9k/common-spectral.c
+index 5c8a6a120cb0..8d273f3cb651 100644
+--- a/drivers/net/wireless/ath/ath9k/common-spectral.c
++++ b/drivers/net/wireless/ath/ath9k/common-spectral.c
+@@ -27,7 +27,7 @@ static s8 fix_rssi_inv_only(u8 rssi_val)
+ }
+ 
+ static void ath_debug_send_fft_sample(struct ath_spec_scan_priv *spec_priv,
+-				      struct fft_sample_tlv *fft_sample_tlv)
++				      struct spectrum_capture_tlv *fft_sample_tlv)
+ {
+ 	int length;
+ 	if (!spec_priv->rfs_chan_spec_scan)
+@@ -138,14 +138,14 @@ ath_cmn_process_ht20_fft(struct ath_rx_status *rs,
+ 	struct ath_common *common = ath9k_hw_common(spec_priv->ah);
+ 	struct ath_hw *ah = spec_priv->ah;
+ 	struct ath_ht20_mag_info *mag_info;
+-	struct fft_sample_tlv *tlv;
++	struct spectrum_capture_tlv *tlv;
+ 	int i = 0;
+ 	int ret = 0;
+ 	int dc_pos = SPECTRAL_HT20_NUM_BINS / 2;
+ 	u16 magnitude, tmp_mag, length;
+ 	u8 max_index, bitmap_w, max_exp;
+ 
+-	length = sizeof(fft_sample_20) - sizeof(struct fft_sample_tlv);
++	length = sizeof(fft_sample_20) - sizeof(struct spectrum_capture_tlv);
+ 	fft_sample_20.tlv.type = ATH_FFT_SAMPLE_HT20;
+ 	fft_sample_20.tlv.length = __cpu_to_be16(length);
+ 	fft_sample_20.freq = __cpu_to_be16(freq);
+@@ -225,7 +225,7 @@ ath_cmn_process_ht20_fft(struct ath_rx_status *rs,
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	tlv = (struct fft_sample_tlv *)&fft_sample_20;
++	tlv = (struct spectrum_capture_tlv *)&fft_sample_20;
+ 
+ 	ath_debug_send_fft_sample(spec_priv, tlv);
+ 
+@@ -243,7 +243,7 @@ ath_cmn_process_ht20_40_fft(struct ath_rx_status *rs,
+ 	struct ath_hw *ah = spec_priv->ah;
+ 	struct ath9k_hw_cal_data *caldata = ah->caldata;
+ 	struct ath_ht20_40_mag_info *mag_info;
+-	struct fft_sample_tlv *tlv;
++	struct spectrum_capture_tlv *tlv;
+ 	int dc_pos = SPECTRAL_HT20_40_NUM_BINS / 2;
+ 	int i = 0;
+ 	int ret = 0;
+@@ -259,7 +259,7 @@ ath_cmn_process_ht20_40_fft(struct ath_rx_status *rs,
+ 	else
+ 		ext_nf = ATH_DEFAULT_NOISE_FLOOR;
+ 
+-	length = sizeof(fft_sample_40) - sizeof(struct fft_sample_tlv);
++	length = sizeof(fft_sample_40) - sizeof(struct spectrum_capture_tlv);
+ 	fft_sample_40.tlv.type = ATH_FFT_SAMPLE_HT20_40;
+ 	fft_sample_40.tlv.length = __cpu_to_be16(length);
+ 	fft_sample_40.freq = __cpu_to_be16(freq);
+@@ -402,7 +402,7 @@ ath_cmn_process_ht20_40_fft(struct ath_rx_status *rs,
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	tlv = (struct fft_sample_tlv *)&fft_sample_40;
++	tlv = (struct spectrum_capture_tlv *)&fft_sample_40;
+ 
+ 	ath_debug_send_fft_sample(spec_priv, tlv);
+ 
+diff --git a/drivers/net/wireless/ath/ath9k/debug.h b/drivers/net/wireless/ath/ath9k/debug.h
+index 804e2a0a0c20..b7f051a42a6b 100644
+--- a/drivers/net/wireless/ath/ath9k/debug.h
++++ b/drivers/net/wireless/ath/ath9k/debug.h
+@@ -22,7 +22,7 @@
+ 
+ struct ath_txq;
+ struct ath_buf;
+-struct fft_sample_tlv;
++struct spectrum_capture_tlv;
+ 
+ #ifdef CONFIG_ATH9K_DEBUGFS
+ #define TX_STAT_INC(sc, q, c)	 do { (sc)->debug.stats.txstats[q].c++; } while (0)
+diff --git a/drivers/net/wireless/ath/spectral_common.h b/drivers/net/wireless/ath/spectral_common.h
+index fe187c1fbeb0..6b66ecf746df 100644
+--- a/drivers/net/wireless/ath/spectral_common.h
++++ b/drivers/net/wireless/ath/spectral_common.h
+@@ -14,6 +14,8 @@
+  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  */
+ 
++#include <net/spectrum.h>
++
+ #ifndef SPECTRAL_COMMON_H
+ #define SPECTRAL_COMMON_H
+ 
+@@ -25,29 +27,8 @@
+  */
+ #define SPECTRAL_ATH10K_MAX_NUM_BINS		256
+ 
+-/* FFT sample format given to userspace via debugfs.
+- *
+- * Please keep the type/length at the front position and change
+- * other fields after adding another sample type
+- *
+- * TODO: this might need rework when switching to nl80211-based
+- * interface.
+- */
+-enum ath_fft_sample_type {
+-	ATH_FFT_SAMPLE_HT20 = 1,
+-	ATH_FFT_SAMPLE_HT20_40,
+-	ATH_FFT_SAMPLE_ATH10K,
+-	ATH_FFT_SAMPLE_ATH11K
+-};
+-
+-struct fft_sample_tlv {
+-	u8 type;	/* see ath_fft_sample */
+-	__be16 length;
+-	/* type dependent data follows */
+-} __packed;
+-
+ struct fft_sample_ht20 {
+-	struct fft_sample_tlv tlv;
++	struct spectrum_capture_tlv tlv;
+ 
+ 	u8 max_exp;
+ 
+@@ -65,7 +46,7 @@ struct fft_sample_ht20 {
+ } __packed;
+ 
+ struct fft_sample_ht20_40 {
+-	struct fft_sample_tlv tlv;
++	struct spectrum_capture_tlv tlv;
+ 
+ 	u8 channel_type;
+ 	__be16 freq;
+@@ -93,7 +74,7 @@ struct fft_sample_ht20_40 {
+ } __packed;
+ 
+ struct fft_sample_ath10k {
+-	struct fft_sample_tlv tlv;
++	struct spectrum_capture_tlv tlv;
+ 	u8 chan_width_mhz;
+ 	__be16 freq1;
+ 	__be16 freq2;
+@@ -112,7 +93,7 @@ struct fft_sample_ath10k {
+ } __packed;
+ 
+ struct fft_sample_ath11k {
+-	struct fft_sample_tlv tlv;
++	struct spectrum_capture_tlv tlv;
+ 	u8 chan_width_mhz;
+ 	s8 max_index;
+ 	u8 max_exp;
+diff --git a/include/net/spectrum.h b/include/net/spectrum.h
+new file mode 100644
+index 000000000000..0ef47d9aa119
+--- /dev/null
++++ b/include/net/spectrum.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: ISC */
++
++#include <linux/types.h>
++
++/* Spectrum capture format given to userspace via debugfs.
++ *
++ * Please keep the type/length at the front position and change
++ * other fields after adding another sample type
++ *
++ * TODO: this might need rework when switching to nl80211-based
++ * interface.
++ */
++enum spectrum_capture_type {
++	ATH_FFT_SAMPLE_HT20 = 1,
++	ATH_FFT_SAMPLE_HT20_40,
++	ATH_FFT_SAMPLE_ATH10K,
++	ATH_FFT_SAMPLE_ATH11K,
++};
++
++struct spectrum_capture_tlv {
++	u8 type;	/* see spectrum_capture_type */
++	__be16 length;
++	/* type dependent data follows */
++} __packed;
+
+-- 
+2.47.3
+
+

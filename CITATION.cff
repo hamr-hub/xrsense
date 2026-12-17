@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use XRSense in research or derived work, please cite it as below."
+title: "XRSense: WiFi sensing on XR1710G (MediaTek MT7996)"
+type: software
+authors:
+  - name: "XRSense contributors"
+version: 1.0.0
+date-released: 2026-12-17
+license: MIT
+repository-code: "https://github.com/hamr-hub/xrsense"
+keywords:
+  - wifi-sensing
+  - mt7996
+  - xr1710g
+  - openwrt
+  - spectrum-iq
+  - fastapi
+abstract: >-
+  Reproducible WiFi sensing reference implementation for the XR1710G
+  (MediaTek MT7996AV) router: read-only link telemetry collection, calibrated
+  motion/presence detection, zone-level localization, zero-dependency Web
+  console, and an optional MT7996 spectrum IQ kernel patch.
