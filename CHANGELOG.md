@@ -12,6 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/).
   (bandwidth/wavelength), T0/T1/CSI comparison and WiFi CSI vs UWB/mmWave/vision
   trade-offs, including why facial features are out of scope.
 - Regression test and CI check for the 2048-sample IQ dump.
+- ImmortalWrt LuCI plugin `luci-app-xrsense` for Gemtek XR1710G (ImmortalWrt
+  20261203, kernel 6.18.60, aarch64): release `.apk` with bundled spectrum
+  module, live T0 presence/motion/stations page, one-click IQ capture with
+  in-browser FFT preview/download, and safe module install/rollback.
+  Sources in `firmware/openwrt/luci-app-xrsense/`, build script
+  `firmware/scripts/build_plugin.sh`, docs `docs/immortalwrt_plugin.md`.
+- CI static checks for the plugin (JS syntax, JSON, shell syntax).
 
 ### Fixed
 

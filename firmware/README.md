@@ -5,6 +5,9 @@
 
 > **现状（2026-12-17 已安装并实测）**：模块已按用户授权安装到 XR1710G，当前运行版本 sha256 `f9b4526eaec041c1e5b442348e49e2d029de36d882f7eb9e9ac55d9a5d89a4a9`（473,360 字节，`vermagic=6.18.60 SMP mod_unload aarch64`），`/sys/kernel/debug/ieee80211/phy0/mt76/spectrum_*` 节点齐全，WiFi AP `ap-mld0` 正常；真实频谱 IQ 抓取成功（5 GHz / 20 MHz / 256 采样 / 4 帧，8320 字节，无丢帧，见 §5）。原始模块备份保留在 `/root/xrs-backup/mt7996e.ko.orig`（sha256 `57f54051b85dd9aa40687ea1cf2d6d4637d1982868829f2b371788dca995b001`），可随时用 `rollback.sh --apply` 回滚。
 
+> **想直接安装？** 可用 LuCI 插件包 `luci-app-xrsense`（内置本模块 + T0 监测 + IQ 抓取页面），
+> 见 [`../docs/immortalwrt_plugin.md`](../docs/immortalwrt_plugin.md)。
+
 ## 1. 补丁来源与重基
 
 - 上游 RFC v2（2026-12，LKML / lists.infradead）：Benjamin Koerner、Harshal Gohel

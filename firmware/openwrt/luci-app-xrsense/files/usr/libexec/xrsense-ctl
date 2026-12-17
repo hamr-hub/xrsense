@@ -1,0 +1,299 @@
+#!/bin/sh
+# XRSense router control helper for ImmortalWrt on Gemtek XR1710G (MT7996AV).
+# Called by the LuCI view through rpcd (fs.exec); runs as root.
+#
+# Actions:
+#   status
+#   capture [band] [bandwidth] [samples] [frames]
+#   dump
+#   module install|rollback|status
+set -u
+
+EXPECTED_KVER="6.18.60"
+EXPECTED_BUNDLED_SHA="f9b4526eaec041c1e5b442348e49e2d029de36d882f7eb9e9ac55d9a5d89a4a9"
+BASE="/usr/share/xrsense"
+BUNDLED="$BASE/mt7996e.ko"
+BACKUP_DIR="/root/xrs-backup"
+BACKUP="$BACKUP_DIR/mt7996e.ko.orig"
+STATE_DIR="/tmp/xrsense"
+DUMP="$STATE_DIR/spectrum.dump"
+REBOOT_FLAG="$STATE_DIR/reboot-required"
+
+sha_of() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
+err() { jq -n --arg e "$1" '{ok:false,error:$e}'; exit 1; }
+
+find_dbg() {
+	local dbg
+	dbg="$(ls -d /sys/kernel/debug/ieee80211/phy*/mt76 2>/dev/null | head -n1)"
+	if [ -z "$dbg" ]; then
+		mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
+		dbg="$(ls -d /sys/kernel/debug/ieee80211/phy*/mt76 2>/dev/null | head -n1)"
+	fi
+	printf '%s' "$dbg"
+}
+
+detect_iface() {
+	local iface=""
+	if command -v iw >/dev/null 2>&1; then
+		iface="$(iw dev 2>/dev/null | awk '
+			$1 == "Interface" { cur = $2 }
+			$1 == "type" && $2 == "AP" { print cur; exit }
+		')"
+	fi
+	[ -n "$iface" ] || iface="ap-mld0"
+	printf '%s' "$iface"
+}
+
+stations_json() {
+	local iface="$1" raw
+	raw="$(iw dev "$iface" station dump 2>/dev/null | awk '
+		function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+		function firstnum(s) { s = trim(s); sub(/[ \t].*$/, "", s); return s }
+		function emit() {
+			if (have)
+				printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", \
+					mac, sig, sigavg, ack, ackavg, rx, tx, inact, conn, rxp, txp, retries
+		}
+		/^Station / {
+			emit()
+			split($0, a, " ")
+			mac = tolower(a[2])
+			have = 1
+			sig = ""; sigavg = ""; ack = ""; ackavg = ""
+			rx = ""; tx = ""; inact = ""; conn = ""
+			rxp = ""; txp = ""; retries = ""
+			next
+		}
+		{
+			line = trim($0)
+			p = index(line, ":")
+			if (!p) next
+			k = trim(substr(line, 1, p - 1))
+			v = trim(substr(line, p + 1))
+			if (k == "signal") sig = firstnum(v)
+			else if (k == "signal avg") sigavg = firstnum(v)
+			else if (k == "last ack signal") ack = firstnum(v)
+			else if (k == "avg ack signal") ackavg = firstnum(v)
+			else if (k == "rx bitrate") rx = firstnum(v)
+			else if (k == "tx bitrate") tx = firstnum(v)
+			else if (k == "inactive time") inact = firstnum(v)
+			else if (k == "connected time") conn = firstnum(v)
+			else if (k == "rx packets") rxp = firstnum(v)
+			else if (k == "tx packets") txp = firstnum(v)
+			else if (k == "tx retries") retries = firstnum(v)
+		}
+		END { emit() }
+	' 2>/dev/null)"
+	printf '%s\n' "$raw" | jq -R -s '
+		split("\n") | map(select(length > 0) | split("\t") | {
+			mac: .[0],
+			signal: (if .[1] == "" then null else (.[1] | tonumber) end),
+			signal_avg: (if .[2] == "" then null else (.[2] | tonumber) end),
+			ack: (if .[3] == "" then null else (.[3] | tonumber) end),
+			ack_avg: (if .[4] == "" then null else (.[4] | tonumber) end),
+			rx_kbps: (if .[5] == "" then null else ((.[5] | tonumber) * 1000 | round) end),
+			tx_kbps: (if .[6] == "" then null else ((.[6] | tonumber) * 1000 | round) end),
+			inactive_ms: (if .[7] == "" then null else (.[7] | tonumber) end),
+			connected_s: (if .[8] == "" then null else (.[8] | tonumber) end),
+			rx_packets: (if .[9] == "" then null else (.[9] | tonumber) end),
+			tx_packets: (if .[10] == "" then null else (.[10] | tonumber) end),
+			tx_retries: (if .[11] == "" then null else (.[11] | tonumber) end)
+		})'
+}
+
+do_status() {
+	local kver mach model board distro iface mod_path cur_sha bundle_sha backup_sha
+	local dbg spectrum_ready kernel_ok compatible bundle_installed reboot_required
+	local loaded backup_exists can_install can_rollback stations
+
+	kver="$(uname -r 2>/dev/null)"
+	mach="$(uname -m 2>/dev/null)"
+	model="$(cat /tmp/sysinfo/model 2>/dev/null)"
+	if [ -z "$model" ]; then
+		model="$(tr -d '\000' < /proc/device-tree/model 2>/dev/null || true)"
+	fi
+	board="$(cat /tmp/sysinfo/board_name 2>/dev/null)"
+	distro="$(sed -n "s/^DISTRIB_DESCRIPTION='\(.*\)'$/\1/p" /etc/openwrt_release 2>/dev/null | head -n1)"
+	iface="$(detect_iface)"
+	mod_path="/lib/modules/$kver/mt7996e.ko"
+
+	cur_sha=""
+	[ -f "$mod_path" ] && cur_sha="$(sha_of "$mod_path")"
+	bundle_sha=""
+	[ -f "$BUNDLED" ] && bundle_sha="$(sha_of "$BUNDLED")"
+	backup_sha=""
+	[ -f "$BACKUP" ] && backup_sha="$(sha_of "$BACKUP")"
+
+	dbg="$(find_dbg)"
+	spectrum_ready=false
+	[ -n "$dbg" ] && [ -e "$dbg/spectrum_trigger" ] && spectrum_ready=true
+	loaded=false
+	[ -d /sys/module/mt7996e ] && loaded=true
+	kernel_ok=false
+	[ "$kver" = "$EXPECTED_KVER" ] && kernel_ok=true
+	compatible=false
+	if [ "$kernel_ok" = true ] && [ "$mach" = "aarch64" ]; then
+		case "$model" in *XR1710G*) compatible=true ;; esac
+	fi
+	bundle_installed=false
+	if [ -n "$cur_sha" ] && [ -n "$bundle_sha" ] && [ "$cur_sha" = "$bundle_sha" ]; then
+		bundle_installed=true
+	fi
+	reboot_required=false
+	[ -f "$REBOOT_FLAG" ] && [ "$spectrum_ready" = false ] && reboot_required=true
+	backup_exists=false
+	[ -f "$BACKUP" ] && backup_exists=true
+	can_install=false
+	if [ "$kernel_ok" = true ] && [ "$mach" = "aarch64" ] && [ -f "$BUNDLED" ] \
+		&& [ "$bundle_installed" = false ] && [ -f "$mod_path" ]; then
+		can_install=true
+	fi
+	can_rollback=false
+	if [ "$backup_exists" = true ] && [ -n "$backup_sha" ] && [ "$cur_sha" != "$backup_sha" ] && [ -f "$mod_path" ]; then
+		can_rollback=true
+	fi
+
+	stations="$(stations_json "$iface" 2>/dev/null)"
+	[ -n "$stations" ] || stations='[]'
+
+	jq -n \
+		--argjson ts "$(date +%s)" \
+		--arg model "$model" --arg board "$board" --arg distro "$distro" \
+		--arg kver "$kver" --arg mach "$mach" --arg expected_kver "$EXPECTED_KVER" \
+		--argjson kernel_ok "$kernel_ok" --argjson compatible "$compatible" \
+		--arg iface "$iface" --argjson stations "$stations" \
+		--arg mod_path "$mod_path" --argjson loaded "$loaded" \
+		--arg cur_sha "$cur_sha" --arg bundle_sha "$bundle_sha" --arg backup_sha "$backup_sha" \
+		--argjson bundle_installed "$bundle_installed" \
+		--argjson spectrum_ready "$spectrum_ready" \
+		--argjson reboot_required "$reboot_required" \
+		--argjson backup_exists "$backup_exists" \
+		--argjson can_install "$can_install" --argjson can_rollback "$can_rollback" \
+		--arg expected_bundled_sha "$EXPECTED_BUNDLED_SHA" '
+		{
+			ok: true,
+			ts: $ts,
+			system: {
+				model: $model, board: $board, distro: $distro,
+				kernel: $kver, arch: $mach, expected_kernel: $expected_kver,
+				kernel_ok: $kernel_ok, compatible: $compatible
+			},
+			module: {
+				path: $mod_path, loaded: $loaded,
+				current_sha256: $cur_sha, bundled_sha256: $bundle_sha,
+				expected_bundled_sha256: $expected_bundled_sha,
+				bundle_installed: $bundle_installed,
+				spectrum_ready: $spectrum_ready,
+				reboot_required: $reboot_required,
+				backup_exists: $backup_exists, backup_sha256: $backup_sha,
+				can_install: $can_install, can_rollback: $can_rollback
+			},
+			interface: { name: $iface, stations: $stations, station_count: ($stations | length) }
+		}'
+}
+
+do_capture() {
+	local band="${1:-5}" bw="${2:-20}" samples="${3:-256}" frames="${4:-4}"
+	local dbg size sha
+	case "$band" in 2|5|6) ;; *) err "invalid band (use 2, 5 or 6)";; esac
+	case "$bw" in 20|40|80|160) ;; *) err "invalid bandwidth (use 20, 40, 80 or 160)";; esac
+	case "$samples" in ''|*[!0-9]*) err "invalid samples";; esac
+	[ "$samples" -ge 64 ] && [ "$samples" -le 2048 ] || err "samples must be 64..2048"
+	case "$frames" in ''|*[!0-9]*) err "invalid frames";; esac
+	[ "$frames" -ge 1 ] && [ "$frames" -le 4 ] || err "frames must be 1..4"
+
+	dbg="$(find_dbg)"
+	[ -n "$dbg" ] || err "spectrum debugfs not found (install the spectrum module and reboot)"
+	[ -e "$dbg/spectrum_trigger" ] || err "spectrum_trigger node missing (patched module not loaded)"
+
+	mkdir -p "$STATE_DIR" || err "cannot create $STATE_DIR"
+	rm -f "$DUMP"
+	echo disable > "$dbg/spectrum_trigger" 2>/dev/null || true
+	echo "$band" > "$dbg/spectrum_band" 2>/dev/null || err "cannot write spectrum_band"
+	echo "$bw" > "$dbg/spectrum_bandwidth" 2>/dev/null || err "cannot write spectrum_bandwidth"
+	echo "$samples" > "$dbg/spectrum_samples" 2>/dev/null || err "cannot write spectrum_samples"
+	echo "$frames" > "$dbg/spectrum_repeat" 2>/dev/null || err "cannot write spectrum_repeat"
+	echo manual > "$dbg/spectrum_trigger" 2>/dev/null || err "cannot trigger spectrum capture"
+	sleep 3
+	dd if="$dbg/spectrum_data0" of="$DUMP" bs=65536 count=4 2>/dev/null || true
+	echo disable > "$dbg/spectrum_trigger" 2>/dev/null || true
+	[ -s "$DUMP" ] || err "capture produced empty dump"
+	size="$(wc -c < "$DUMP" | tr -d ' ')"
+	sha="$(sha_of "$DUMP")"
+	jq -n \
+		--arg band "$band" --arg bw "$bw" --arg samples "$samples" --arg frames "$frames" \
+		--argjson size "$size" --arg sha "$sha" --arg path "$DUMP" '
+		{ ok: true, path: $path, size: $size, sha256: $sha,
+		  params: { band: ($band|tonumber), bandwidth_mhz: ($bw|tonumber),
+		            samples: ($samples|tonumber), frames: ($frames|tonumber) } }'
+}
+
+do_dump() {
+	local size sha b64
+	[ -s "$DUMP" ] || err "no captured dump yet"
+	size="$(wc -c < "$DUMP" | tr -d ' ')"
+	[ "$size" -le 1048576 ] || err "dump too large for browser download"
+	sha="$(sha_of "$DUMP")"
+	b64="$(base64 "$DUMP" | tr -d '\n')"
+	jq -n --arg name "xrsense-iq-$(date +%Y%m%d-%H%M%S).dump" \
+		--argjson size "$size" --arg sha "$sha" --arg data "$b64" '
+		{ ok: true, name: $name, size: $size, sha256: $sha, data_base64: $data }'
+}
+
+do_module() {
+	local sub="${1:-status}" mod_path cur_sha bundle_sha
+	case "$sub" in
+		install)
+			[ "$(uname -r)" = "$EXPECTED_KVER" ] || err "unsupported kernel: need $EXPECTED_KVER"
+			[ "$(uname -m)" = "aarch64" ] || err "unsupported architecture: need aarch64"
+			[ -f "$BUNDLED" ] || err "bundled module missing"
+			bundle_sha="$(sha_of "$BUNDLED")"
+			[ "$bundle_sha" = "$EXPECTED_BUNDLED_SHA" ] || err "bundled module checksum mismatch"
+			mod_path="/lib/modules/$(uname -r)/mt7996e.ko"
+			[ -f "$mod_path" ] || err "stock module not found at $mod_path"
+			cur_sha="$(sha_of "$mod_path")"
+			mkdir -p "$STATE_DIR"
+			if [ "$cur_sha" = "$bundle_sha" ]; then
+				touch "$REBOOT_FLAG"
+				jq -n --arg sha "$bundle_sha" --arg path "$mod_path" \
+					'{ok:true, already:true, installed:true, reboot_required:true, sha256:$sha, path:$path}'
+				return
+			fi
+			mkdir -p "$BACKUP_DIR" || err "cannot create backup directory"
+			if [ ! -f "$BACKUP" ]; then
+				cp -a "$mod_path" "$BACKUP" || err "failed to back up stock module"
+			fi
+			cp "$BUNDLED" "$mod_path" || err "failed to install spectrum module"
+			sync
+			touch "$REBOOT_FLAG"
+			jq -n --arg sha "$bundle_sha" --arg path "$mod_path" --arg backup "$BACKUP" \
+				'{ok:true, installed:true, reboot_required:true, sha256:$sha, path:$path, backup:$backup}'
+			;;
+		rollback)
+			[ -f "$BACKUP" ] || err "no stock module backup found"
+			mod_path="/lib/modules/$(uname -r)/mt7996e.ko"
+			cp "$BACKUP" "$mod_path" || err "failed to restore stock module"
+			sync
+			mkdir -p "$STATE_DIR"
+			touch "$REBOOT_FLAG"
+			jq -n --arg sha "$(sha_of "$BACKUP")" --arg path "$mod_path" \
+				'{ok:true, rolled_back:true, reboot_required:true, sha256:$sha, path:$path}'
+			;;
+		status)
+			jq -n --arg sha "$( [ -f "$BACKUP" ] && sha_of "$BACKUP" || true)" \
+				--argjson exists "$( [ -f "$BACKUP" ] && echo true || echo false )" \
+				'{ok:true, backup_exists:$exists, backup_sha256:$sha, backup_path:"/root/xrs-backup/mt7996e.ko.orig"}'
+			;;
+		*) err "unknown module action (use install or rollback)";;
+	esac
+}
+
+action="${1:-status}"
+[ $# -gt 0 ] && shift
+case "$action" in
+	status) do_status ;;
+	capture) do_capture "$@" ;;
+	dump) do_dump ;;
+	module) do_module "$@" ;;
+	*) err "unknown action" ;;
+esac

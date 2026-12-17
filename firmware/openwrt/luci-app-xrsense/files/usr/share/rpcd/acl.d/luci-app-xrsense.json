@@ -1,0 +1,15 @@
+{
+	"luci-app-xrsense": {
+		"description": "Grant access to XRSense router status, IQ capture and spectrum module control",
+		"read": {
+			"file": {
+				"/usr/libexec/xrsense-ctl": [ "exec" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/usr/libexec/xrsense-ctl": [ "exec" ]
+			}
+		}
+	}
+}

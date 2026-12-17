@@ -1,0 +1,24 @@
+XRSense ImmortalWrt plugin (luci-app-xrsense)
+==============================================
+
+This package is part of XRSense:
+  https://github.com/hamr-hub/xrsense
+
+Plugin code (LuCI view, router helper scripts, packaging) is licensed under
+the MIT License (see the repository LICENSE file).
+
+Bundled kernel module /usr/share/xrsense/mt7996e.ko is built from the
+OpenWrt/ImmortalWrt mt76 sources (BSD-3-Clause-Clear) with the MT7996
+spectrum IQ capture patch whose upstream RFC v2 is credited to Benjamin
+Koerner and Harshal Gohel. Kernel module linking and distribution are
+subject to the Linux kernel's GPL-2.0 licensing. The full corresponding
+patch, build scripts and NOTICE are available in the repository:
+  https://github.com/hamr-hub/xrsense/tree/main/firmware
+
+Target: Gemtek XR1710G (MediaTek MT7996AV), ImmortalWrt 20261203
+(airoha/an7581), kernel 6.18.60, aarch64_cortex-a53, apk-tools 3.
+
+This plugin does not perform identity recognition, facial feature analysis,
+vital-sign monitoring or continuous coordinate tracking. Use it only in
+locations you own or are authorized to monitor, with consent of people
+present.

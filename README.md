@@ -150,13 +150,30 @@ PYTHONPATH=backend python -m xrs.cli iq-analyze examples/iq/my-dump.dump
 - 固件源码、构建日志与 `mt7996e.ko` 产物不入库（`firmware/out/` 已 gitignore）；请按文档自行构建并核对 vermagic/sha256。
 - 实机验证结果：`spectrum_trigger / band / bandwidth / samples / gain / repeat / available_gains / data0` 节点齐全；5 GHz / 20 MHz / 256 采样 × 4 帧（8,320 字节，`dropped=0`）与 2048 采样 × 4 帧（65,664 字节，`dropped=0`），样本见 [`examples/iq/`](examples/iq/README.md)。
 
+## ImmortalWrt 插件（XR1710G，Release 安装包）
+
+针对 XR1710G（ImmortalWrt 20261203 / 内核 6.18.60 / aarch64）提供一个可直接安装的 LuCI 插件
+`luci-app-xrsense`（apk-tools v3 `.apk`）：装好即可在路由器上查看 T0 实时存在/运动/站点表、
+一键抓取 T1 频谱 IQ 并在浏览器内查看 FFT 预览与下载 dump；内置频谱补丁模块，按需启用
+（先备份原模块，可一键回滚；写入后需重启生效）。
+
+```bash
+# 从 GitHub Releases 下载 luci-app-xrsense-1.0.0-r1.apk 后：
+scp luci-app-xrsense-1.0.0-r1.apk root@<router-ip>:/tmp/
+ssh root@<router-ip> 'apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.0-r1.apk'
+# 打开 LuCI → 服务 → XRSense
+```
+
+安装、使用、回滚与构建说明见 [`docs/immortalwrt_plugin.md`](docs/immortalwrt_plugin.md)；
+发布包与 `SHA256SUMS` 见 [GitHub Releases](https://github.com/hamr-hub/xrsense/releases)。
+
 ## 仓库结构
 
 ```
 backend/xrs/       采集器（router_ssh/simulator/replay）、特征、kNN、检测器、管线、API、IQ 分析、自检、CLI
 web/               index.html · css/styles.css · js/app.js · js/charts.js（零依赖）
-firmware/          patches/（原始 RFC + 重基 OpenWrt 补丁）· docker/ · scripts/ · README.md
-docs/              architecture.md · calibration_and_limits.md · wifi_sensing_capabilities.md · assets/readme-hero.jpg
+firmware/          patches/ · docker/ · scripts/ · openwrt/luci-app-xrsense/（LuCI 插件源码）· README.md
+docs/              architecture.md · calibration_and_limits.md · wifi_sensing_capabilities.md · immortalwrt_plugin.md · assets/readme-hero.jpg
 examples/iq/       真实抓取的 IQ dump + 说明
 tests/             28 个 pytest 用例 + 40 s 静默真实采集 fixture（MAC 已匿名化）
 scripts/           run_server.sh · run_tests.sh · selftest.sh

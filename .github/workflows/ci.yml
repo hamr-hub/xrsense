@@ -63,3 +63,14 @@ jobs:
 
       - name: Synthetic end-to-end selftest
         run: bash scripts/selftest.sh
+
+      - name: Plugin static checks
+        run: |
+          node --check firmware/openwrt/luci-app-xrsense/files/www/luci-static/resources/view/xrsense.js
+          sh -n firmware/openwrt/luci-app-xrsense/files/usr/libexec/xrsense-ctl
+          python - <<'PY'
+          import glob, json
+          for f in sorted(glob.glob('firmware/openwrt/luci-app-xrsense/files/usr/share/**/*.json', recursive=True)):
+              json.load(open(f, encoding='utf-8'))
+              print('JSON OK', f)
+          PY

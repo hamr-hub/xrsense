@@ -28,3 +28,6 @@ Thumbs.db
 *.log
 .env
 .env.*
+
+# plugin build staging (binary module is attached to releases, not committed)
+firmware/openwrt/luci-app-xrsense/files/usr/share/xrsense/mt7996e.ko

@@ -1,0 +1,13 @@
+{
+	"admin/services/xrsense": {
+		"title": "XRSense",
+		"order": 61,
+		"action": {
+			"type": "view",
+			"path": "xrsense"
+		},
+		"depends": {
+			"acl": [ "luci-app-xrsense" ]
+		}
+	}
+}
