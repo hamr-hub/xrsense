@@ -80,8 +80,16 @@ function newMotionState() {
 	};
 }
 
+function monotonicSeconds() {
+	if (typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
+		return performance.now() / 1000;
+	return Date.now() / 1000;
+}
+
 function updateMotion(state, snapshot) {
-	var ts = snapshot.ts || (Date.now() / 1000);
+	// Use a monotonic clock so NTP steps on the router/browser cannot freeze
+	// the presence state machine during long-running sessions.
+	var ts = (snapshot && typeof snapshot._mono === 'number') ? snapshot._mono : monotonicSeconds();
 	var dt = state.lastTs === null ? 0.1 : Math.max(0.01, Math.min(2.0, ts - state.lastTs));
 	state.lastTs = ts;
 	if (state.firstTs === null)
@@ -130,6 +138,14 @@ function updateMotion(state, snapshot) {
 			zs.push(z);
 			active++;
 		}
+	});
+	// Drop per-MAC state for clients that have left, so long-running pages
+	// (with rotating MAC addresses) keep a bounded amount of memory.
+	var present = {};
+	stations.forEach(function(s) { present[s.mac] = true; });
+	Object.keys(state.st).forEach(function(mac) {
+		if (!present[mac])
+			delete state.st[mac];
 	});
 	var inst = zs.length ? zs.reduce(function(a, b) { return a + b; }, 0) / zs.length : 0;
 	if (warming) {
@@ -863,6 +879,9 @@ return view.extend({
 		});
 
 		poll.add(function() {
+			// Don't query the router while the tab is in the background.
+			if (typeof document !== 'undefined' && document.hidden)
+				return Promise.resolve();
 			return ctl(['status']).then(function(s) {
 				if (s.ok)
 					update(s);

@@ -22,18 +22,64 @@ REBOOT_FLAG="$STATE_DIR/reboot-required"
 sha_of() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
 err() { jq -n --arg e "$1" '{ok:false,error:$e}'; exit 1; }
 
+# Hash a file but reuse a tiny cache in /tmp keyed by mtime+size, so the status
+# poll does not re-read ~1 MB of flash-backed module files every time.
+cached_sha() {
+	local f="$1" cf="${2:-}" meta oldmeta oldsha sha
+	[ -f "$f" ] || return 0
+	[ -n "$cf" ] || cf="$STATE_DIR/sha-$(printf '%s' "$f" | tr '/' '_')"
+	meta="$(stat -c '%Y:%s' "$f" 2>/dev/null)"
+	if [ -n "$meta" ] && [ -f "$cf" ]; then
+		IFS=' ' read -r oldmeta oldsha < "$cf" 2>/dev/null || true
+		if [ "$oldmeta" = "$meta" ] && [ -n "${oldsha:-}" ]; then
+			printf '%s' "$oldsha"
+			return 0
+		fi
+	fi
+	sha="$(sha_of "$f")"
+	if [ -n "$meta" ] && [ -n "$sha" ]; then
+		mkdir -p "$STATE_DIR" 2>/dev/null || true
+		printf '%s %s\n' "$meta" "$sha" > "$cf" 2>/dev/null || true
+	fi
+	printf '%s' "$sha"
+}
+
+# Read-only lookup: never mounts debugfs (called by the status poll).
+# Shell globbing avoids the ls/head forks on every poll.
 find_dbg() {
+	local p
+	for p in /sys/kernel/debug/ieee80211/phy*/mt76; do
+		if [ -d "$p" ]; then
+			printf '%s' "$p"
+			return 0
+		fi
+	done
+	return 0
+}
+
+# Capture path: mount debugfs only on demand if the kernel exposes it unmounted.
+ensure_dbg() {
 	local dbg
-	dbg="$(ls -d /sys/kernel/debug/ieee80211/phy*/mt76 2>/dev/null | head -n1)"
+	dbg="$(find_dbg)"
 	if [ -z "$dbg" ]; then
 		mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
-		dbg="$(ls -d /sys/kernel/debug/ieee80211/phy*/mt76 2>/dev/null | head -n1)"
+		dbg="$(find_dbg)"
 	fi
 	printf '%s' "$dbg"
 }
 
 detect_iface() {
-	local iface=""
+	local cache="$STATE_DIR/iface" iface=""
+	# `iw dev` takes ~60 ms on XR1710G; cache the AP netdev and only re-detect
+	# when it disappeared (radio reconfiguration / reboot clears /tmp).
+	if [ -f "$cache" ]; then
+		IFS= read -r iface < "$cache" 2>/dev/null || iface=""
+		if [ -n "$iface" ] && [ -d "/sys/class/net/$iface" ]; then
+			printf '%s' "$iface"
+			return 0
+		fi
+	fi
+	iface=""
 	if command -v iw >/dev/null 2>&1; then
 		iface="$(iw dev 2>/dev/null | awk '
 			$1 == "Interface" { cur = $2 }
@@ -41,6 +87,10 @@ detect_iface() {
 		')"
 	fi
 	[ -n "$iface" ] || iface="ap-mld0"
+	if [ -d "/sys/class/net/$iface" ]; then
+		mkdir -p "$STATE_DIR" 2>/dev/null || true
+		printf '%s\n' "$iface" > "$cache" 2>/dev/null || true
+	fi
 	printf '%s' "$iface"
 }
 
@@ -106,23 +156,41 @@ do_status() {
 	local dbg spectrum_ready kernel_ok compatible bundle_installed reboot_required
 	local loaded backup_exists can_install can_rollback stations
 
-	kver="$(uname -r 2>/dev/null)"
+	# Prefer shell builtins/redirections for the per-poll metadata reads to
+	# avoid spawning cat/sed/tr/uname on every status call.
+	kver=""
+	if [ -r /proc/sys/kernel/osrelease ]; then
+		IFS= read -r kver < /proc/sys/kernel/osrelease || true
+	fi
+	[ -n "$kver" ] || kver="$(uname -r 2>/dev/null)"
 	mach="$(uname -m 2>/dev/null)"
-	model="$(cat /tmp/sysinfo/model 2>/dev/null)"
-	if [ -z "$model" ]; then
+	model=""
+	if [ -r /tmp/sysinfo/model ]; then
+		IFS= read -r model < /tmp/sysinfo/model || true
+	fi
+	if [ -z "$model" ] && [ -r /proc/device-tree/model ]; then
 		model="$(tr -d '\000' < /proc/device-tree/model 2>/dev/null || true)"
 	fi
-	board="$(cat /tmp/sysinfo/board_name 2>/dev/null)"
-	distro="$(sed -n "s/^DISTRIB_DESCRIPTION='\(.*\)'$/\1/p" /etc/openwrt_release 2>/dev/null | head -n1)"
+	board=""
+	if [ -r /tmp/sysinfo/board_name ]; then
+		IFS= read -r board < /tmp/sysinfo/board_name || true
+	fi
+	distro=""
+	if [ -r /etc/openwrt_release ]; then
+		while IFS='=' read -r key val; do
+			if [ "$key" = "DISTRIB_DESCRIPTION" ]; then
+				distro="${val#\'}"
+				distro="${distro%\'}"
+				break
+			fi
+		done < /etc/openwrt_release
+	fi
 	iface="$(detect_iface)"
 	mod_path="/lib/modules/$kver/mt7996e.ko"
 
-	cur_sha=""
-	[ -f "$mod_path" ] && cur_sha="$(sha_of "$mod_path")"
-	bundle_sha=""
-	[ -f "$BUNDLED" ] && bundle_sha="$(sha_of "$BUNDLED")"
-	backup_sha=""
-	[ -f "$BACKUP" ] && backup_sha="$(sha_of "$BACKUP")"
+	cur_sha="$(cached_sha "$mod_path" "$STATE_DIR/sha-mod")"
+	bundle_sha="$(cached_sha "$BUNDLED" "$STATE_DIR/sha-bundle")"
+	backup_sha="$(cached_sha "$BACKUP" "$STATE_DIR/sha-backup")"
 
 	dbg="$(find_dbg)"
 	spectrum_ready=false
@@ -202,11 +270,22 @@ do_capture() {
 	case "$frames" in ''|*[!0-9]*) err "invalid frames";; esac
 	[ "$frames" -ge 1 ] && [ "$frames" -le 4 ] || err "frames must be 1..4"
 
-	dbg="$(find_dbg)"
+	dbg="$(ensure_dbg)"
 	[ -n "$dbg" ] || err "spectrum debugfs not found (install the spectrum module and reboot)"
 	[ -e "$dbg/spectrum_trigger" ] || err "spectrum_trigger node missing (patched module not loaded)"
 
 	mkdir -p "$STATE_DIR" || err "cannot create $STATE_DIR"
+	LOCKDIR="$STATE_DIR/.capture.lock"
+	if ! mkdir "$LOCKDIR" 2>/dev/null; then
+		oldpid="$(cat "$LOCKDIR/pid" 2>/dev/null)"
+		if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+			err "capture already in progress"
+		fi
+		rm -rf "$LOCKDIR"
+		mkdir "$LOCKDIR" 2>/dev/null || err "capture already in progress"
+	fi
+	echo $$ > "$LOCKDIR/pid" 2>/dev/null || true
+	trap 'rm -rf "$LOCKDIR"' EXIT INT TERM
 	rm -f "$DUMP"
 	echo disable > "$dbg/spectrum_trigger" 2>/dev/null || true
 	echo "$band" > "$dbg/spectrum_band" 2>/dev/null || err "cannot write spectrum_band"
@@ -229,15 +308,18 @@ do_capture() {
 }
 
 do_dump() {
-	local size sha b64
+	local size sha name
 	[ -s "$DUMP" ] || err "no captured dump yet"
 	size="$(wc -c < "$DUMP" | tr -d ' ')"
 	[ "$size" -le 1048576 ] || err "dump too large for browser download"
 	sha="$(sha_of "$DUMP")"
-	b64="$(base64 "$DUMP" | tr -d '\n')"
-	jq -n --arg name "xrsense-iq-$(date +%Y%m%d-%H%M%S).dump" \
-		--argjson size "$size" --arg sha "$sha" --arg data "$b64" '
-		{ ok: true, name: $name, size: $size, sha256: $sha, data_base64: $data }'
+	name="xrsense-iq-$(date +%Y%m%d-%H%M%S).dump"
+	# Stream the base64 payload instead of passing it as a jq argument, so
+	# large dumps stay below shell/execve argument limits.
+	printf '{"ok":true,"name":"%s","size":%s,"sha256":"%s","data_base64":"' \
+		"$name" "$size" "$sha"
+	base64 "$DUMP" | tr -d '\n'
+	printf '"}\n'
 }
 
 do_module() {
@@ -265,6 +347,7 @@ do_module() {
 			fi
 			cp "$BUNDLED" "$mod_path" || err "failed to install spectrum module"
 			sync
+			rm -f "$STATE_DIR"/sha-* 2>/dev/null || true
 			touch "$REBOOT_FLAG"
 			jq -n --arg sha "$bundle_sha" --arg path "$mod_path" --arg backup "$BACKUP" \
 				'{ok:true, installed:true, reboot_required:true, sha256:$sha, path:$path, backup:$backup}'
@@ -275,6 +358,7 @@ do_module() {
 			cp "$BACKUP" "$mod_path" || err "failed to restore stock module"
 			sync
 			mkdir -p "$STATE_DIR"
+			rm -f "$STATE_DIR"/sha-* 2>/dev/null || true
 			touch "$REBOOT_FLAG"
 			jq -n --arg sha "$(sha_of "$BACKUP")" --arg path "$mod_path" \
 				'{ok:true, rolled_back:true, reboot_required:true, sha256:$sha, path:$path}'

@@ -6,7 +6,7 @@
 
 - 发布包：GitHub Releases 中的 `luci-app-xrsense-<version>.apk`（apk-tools v3 格式）与 `SHA256SUMS`
 - 包名：`luci-app-xrsense`
-- 当前版本：`1.0.0-r1`
+- 当前版本：`1.0.1-r1`
 - 实机验证环境：
   - 系统：`ImmortalWrt naoki66 XR1710G 20261203-68b411b4`（target `airoha/an7581`）
   - 内核：`6.18.60`，`aarch64_cortex-a53`
@@ -18,16 +18,16 @@
 
 ## 1. 安装
 
-从 [Releases](https://github.com/hamr-hub/xrsense/releases) 下载 `luci-app-xrsense-1.0.0-r1.apk`，可选同时下载
+从 [Releases](https://github.com/hamr-hub/xrsense/releases) 下载 `luci-app-xrsense-1.0.1-r1.apk`，可选同时下载
 `SHA256SUMS` 校验：
 
 ```bash
 # 在电脑上（把 <router-ip> 换成路由器地址，默认 SSH 端口 22）
-scp luci-app-xrsense-1.0.0-r1.apk root@<router-ip>:/tmp/
-ssh root@<router-ip> 'sha256sum /tmp/luci-app-xrsense-1.0.0-r1.apk'
+scp luci-app-xrsense-1.0.1-r1.apk root@<router-ip>:/tmp/
+ssh root@<router-ip> 'sha256sum /tmp/luci-app-xrsense-1.0.1-r1.apk'
 
 # 在路由器 SSH 中安装（包未签名，需要 --allow-untrusted）
-apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.1-r1.apk
 ```
 
 安装完成即可 **直接使用 T0 实时监测**（无需重启）：
@@ -42,12 +42,20 @@ apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.0-r1.apk
 
 ### 2.1 实时感知（T0）
 
-- 数据源：路由器本机 `iw dev <AP 接口> station dump`（只读），自动选择 AP 接口（优先 `ap-mld0`）。
+- 数据源：路由器本机 `iw dev <AP 接口> station dump`（只读），自动选择 AP 接口（优先 `ap-mld0`）；
+  接口名会缓存在 `/tmp/xrsense/iface`，避免每次轮询都执行约 60 ms 的 `iw dev` 全量枚举。
 - 展示：存在判定、运动指数（0–4 量程图）、瞬时值、活跃站点数、站点 RSSI/ACK/Tx/Rx/inactive 表。
 - 运动指数复用项目 T0 公式（`ack_avg` / `signal_avg` / `rx` 速率的 EWMA 高通波动；
   进入阈值 1.0、退出阈值 0.5，进入需 1.5 s、退出需 30 s 静默；无终端时运动归零）。
-- 页面通过 `rpcd` 的 `fs.exec` 调用 `/usr/libexec/xrsense-ctl status`，浏览器内约 1 Hz 轮询，
-  因此数值是实时估算；完整 10 Hz 管线、区域校准、留出评估、事件与回放请使用桌面端 XRSense。
+- 页面通过 `rpcd` 的 `fs.exec` 调用 `/usr/libexec/xrsense-ctl status`，页面可见时约 1 Hz 轮询
+  （标签页隐藏时暂停）；因此数值是实时估算；完整 10 Hz 管线、区域校准、留出评估、事件与回放请使用桌面端 XRSense。
+- 长期运行资源控制（`1.0.1` 起）：
+  - `status` 为纯只读调用，不挂载 debugfs、不写 flash、不写系统日志；
+  - 模块文件 sha256 以 `mtime:size` 为键缓存在 `/tmp/xrsense/sha-*`，文件变化时自动重算；
+  - 单次 `status` 缓存命中时约 80 ms（1.0.0 约 170 ms），浏览器隐藏时不再轮询；
+  - 浏览器端按当前站点清理每 MAC 运动状态，使用单调时钟计算时间差，避免 NTP 跳变或随机 MAC 导致内存增长/状态冻结；
+  - 运行期数据只落在 `/tmp/xrsense/`（重启清空）：至多 1 个 `spectrum.dump`（每次抓取覆盖）、
+    3 个 sha 缓存、1 个接口缓存、可选的重启标记；抓取使用互斥锁，避免并发触发内核抓取。
 
 ### 2.2 频谱模块（T1）
 
@@ -87,6 +95,9 @@ PYTHONPATH=backend python -m xrs.cli iq-analyze xrsense-iq-YYYYmmdd-HHMMSS.dump
   动态标准差、10% 分位噪底、左右/中心能量）；已在真实 2048 采样 dump 上与 Python
   `iq-analyze` 对比，特征值一致到小数第 4 位以内（四舍五入差异）。
 - 失败时页面显示错误（例如模块未启用、节点缺失、参数越界）。
+- 抓取加锁：同一时间只允许一个抓取；重复点击返回 `capture already in progress`，
+  残留锁在进程退出后自动清理。
+- `dump` 用流式输出 base64（不经 `jq --arg`），大 dump 不受命令行参数长度限制。
 
 ## 3. 卸载与回滚
 
@@ -121,8 +132,8 @@ apk del luci-app-xrsense
 
 ```bash
 bash firmware/scripts/build_plugin.sh
-# 输出：firmware/out/luci-app-xrsense-1.0.0-r1.apk
-# 可选版本号：XRS_PLUGIN_VERSION=1.0.0-r2 bash firmware/scripts/build_plugin.sh
+# 输出：firmware/out/luci-app-xrsense-1.0.1-r1.apk
+# 可选版本号：XRS_PLUGIN_VERSION=1.0.1-r2 bash firmware/scripts/build_plugin.sh
 ```
 
 插件源码位于 `firmware/openwrt/luci-app-xrsense/`：
@@ -141,7 +152,7 @@ files/usr/share/xrsense/NOTICE               许可与归属说明
 
 ## 6. 验证记录（参考 XR1710G 实测）
 
-- 安装：`apk add --allow-untrusted --no-network /tmp/luci-app-xrsense-1.0.0-r1.apk` 成功，
+- 安装：`apk add --allow-untrusted --no-network /tmp/luci-app-xrsense-1.0.1-r1.apk` 成功，
   文件属主 `root:root`，`/usr/libexec/xrsense-ctl` 可执行，LuCI 静态视图 HTTP 200；
 - 状态：`compatible=true`、`model=Gemtek XR1710G`、`kernel=6.18.60`、`arch=aarch64`、
   `spectrum_ready=true`、`bundle_installed=true`、`backup_exists=true`；
@@ -152,5 +163,9 @@ files/usr/share/xrsense/NOTICE               许可与归属说明
   `dropped=0`、`mean_power_db≈30.08`、`noise_floor_db≈-14.57`、`dyn_std_db≈4.727`）；
 - 模块幂等安装：当前已是内置模块时返回 `already=true`，`status` 中 `spectrum_ready=true`、
   `reboot_required=false`。
+- 长期运行（`1.0.1-r1`）：`status` 缓存命中约 0.08 s；并发第二次抓取返回 `capture already in progress`；
+  2048×4 抓取 65,664 字节、`dump` base64 87,552 字符合法 JSON；200 次 `status` + 4 次抓取 + 4 次 dump
+  压测后 overlay 用量不变（无 flash 写入）、`/tmp` 仅增加单个 dump 与小型缓存、日志/内存稳定；
+  Node 模拟 200 次随机 MAC 轮换后浏览器状态仅保留当前站点。
 - 未在本轮自动验证：回滚动作（会恢复原模块并需要重启，避免中断路由器）、LuCI 登录后的
   页面交互（需要路由器管理员密码）。

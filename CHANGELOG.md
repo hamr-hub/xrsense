@@ -24,6 +24,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - `xrs.cli iq-analyze` now emits complete, valid JSON for large spectrum
   dumps (previously truncated at 8000 characters).
+- LuCI plugin `1.0.1`: long-running resource and robustness fixes — cached
+  module sha256 and AP interface name (no repeated flash reads / `iw dev` scans),
+  status no longer mounts debugfs, capture is mutually exclusive, large dumps
+  stream base64 without execve argument limits, browser state drops per-MAC
+  entries for left clients, uses a monotonic clock for presence timing and
+  pauses polling while the tab is hidden. Runtime state stays under
+  `/tmp/xrsense/` and is cleared on reboot; nothing is written to flash or logs.
 
 ## [1.0.0] - 2026-12-17
 

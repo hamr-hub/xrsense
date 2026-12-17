@@ -158,9 +158,9 @@ PYTHONPATH=backend python -m xrs.cli iq-analyze examples/iq/my-dump.dump
 （先备份原模块，可一键回滚；写入后需重启生效）。
 
 ```bash
-# 从 GitHub Releases 下载 luci-app-xrsense-1.0.0-r1.apk 后：
-scp luci-app-xrsense-1.0.0-r1.apk root@<router-ip>:/tmp/
-ssh root@<router-ip> 'apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.0-r1.apk'
+# 从 GitHub Releases 下载 luci-app-xrsense-1.0.1-r1.apk 后：
+scp luci-app-xrsense-1.0.1-r1.apk root@<router-ip>:/tmp/
+ssh root@<router-ip> 'apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.1-r1.apk'
 # 打开 LuCI → 服务 → XRSense
 ```
 
