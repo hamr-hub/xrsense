@@ -30,6 +30,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   Measured on XR1710G: ~0.07 s CPU per status (~1% of total 4-core CPU at 2 s
   polling); CPU zones 58–61°C / 65–69°C under light load vs 95°C hot trip
   (the 127.9°C `nct7802 temp2` reading is an unconnected/faulted channel).
+  Package post-install/post-upgrade hooks now clear the LuCI menu cache and
+  reload rpcd, so the XRSense entry appears immediately in LuCI.
 - LuCI plugin `1.0.1`: long-running resource and robustness fixes — cached
   module sha256 and AP interface name (no repeated flash reads / `iw dev` scans),
   status no longer mounts debugfs, capture is mutually exclusive, large dumps

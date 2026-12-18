@@ -61,19 +61,15 @@ cat > "$SCRIPTS/post-install" <<"EOF"
 #!/bin/sh
 if [ -z "${IPKG_INSTROOT:-}" ]; then
 	rm -f /tmp/luci-indexcache* 2>/dev/null
-	/etc/init.d/rpcd reload 2>/dev/null
+	/etc/init.d/rpcd reload 2>/dev/null || /etc/init.d/rpcd restart 2>/dev/null
 fi
 exit 0
 EOF
-cat > "$SCRIPTS/post-deinstall" <<"EOF"
-#!/bin/sh
-if [ -z "${IPKG_INSTROOT:-}" ]; then
-	rm -f /tmp/luci-indexcache* 2>/dev/null
-	/etc/init.d/rpcd reload 2>/dev/null
-fi
-exit 0
-EOF
-chmod 755 "$SCRIPTS/post-install" "$SCRIPTS/post-deinstall"
+# apk runs post-upgrade (not post-install) when replacing an installed version,
+# so ship the same LuCI cache / rpcd refresh hook for both paths.
+cp "$SCRIPTS/post-install" "$SCRIPTS/post-upgrade"
+cp "$SCRIPTS/post-install" "$SCRIPTS/post-deinstall"
+chmod 755 "$SCRIPTS/post-install" "$SCRIPTS/post-upgrade" "$SCRIPTS/post-deinstall"
 chown -R 0:0 "$SCRIPTS"
 
 OUTFILE="/out/luci-app-xrsense-${XRS_PLUGIN_VERSION}.apk"
@@ -88,6 +84,7 @@ OUTFILE="/out/luci-app-xrsense-${XRS_PLUGIN_VERSION}.apk"
   --info "maintainer:XRSense contributors" \
   --info "depends:luci-base iw jq rpcd-mod-file" \
   --script "post-install:$SCRIPTS/post-install" \
+  --script "post-upgrade:$SCRIPTS/post-upgrade" \
   --script "post-deinstall:$SCRIPTS/post-deinstall" \
   --files "$STAGE" \
   --output "$OUTFILE"

@@ -37,6 +37,7 @@ apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.2-r1.apk
 3. 页面会显示系统兼容性、实时存在/运动指数、活跃站点与已关联站点表。
 
 安装包不会直接修改内核模块；只有点击页面上的“启用频谱模块”才会写入模块。
+安装/升级脚本会自动清理 LuCI 菜单缓存并重载 `rpcd`，无需重启路由器即可在 LuCI 中看到入口。
 
 ## 2. 功能说明
 
@@ -159,6 +160,8 @@ files/usr/share/xrsense/NOTICE               许可与归属说明
 
 `build_plugin.sh` 用宿主 `apk mkpkg` 直接打包（以 root 身份生成 root:root 属主文件），
 不触发依赖重编；输出为 apk-tools v3（ADB）格式，适用于 ImmortalWrt 2025.x/26.x。
+包内嵌 `post-install` / `post-upgrade` / `post-deinstall` 脚本，用于清理
+`/tmp/luci-indexcache*` 并重载 `rpcd`。
 
 ## 6. 验证记录（参考 XR1710G 实测）
 
