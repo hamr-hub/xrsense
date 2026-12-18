@@ -6,7 +6,7 @@
 
 - 发布包：GitHub Releases 中的 `luci-app-xrsense-<version>.apk`（apk-tools v3 格式）与 `SHA256SUMS`
 - 包名：`luci-app-xrsense`
-- 当前版本：`1.0.1-r1`
+- 当前版本：`1.0.2-r1`
 - 实机验证环境：
   - 系统：`ImmortalWrt naoki66 XR1710G 20261203-68b411b4`（target `airoha/an7581`）
   - 内核：`6.18.60`，`aarch64_cortex-a53`
@@ -18,16 +18,16 @@
 
 ## 1. 安装
 
-从 [Releases](https://github.com/hamr-hub/xrsense/releases) 下载 `luci-app-xrsense-1.0.1-r1.apk`，可选同时下载
+从 [Releases](https://github.com/hamr-hub/xrsense/releases) 下载 `luci-app-xrsense-1.0.2-r1.apk`，可选同时下载
 `SHA256SUMS` 校验：
 
 ```bash
 # 在电脑上（把 <router-ip> 换成路由器地址，默认 SSH 端口 22）
-scp luci-app-xrsense-1.0.1-r1.apk root@<router-ip>:/tmp/
-ssh root@<router-ip> 'sha256sum /tmp/luci-app-xrsense-1.0.1-r1.apk'
+scp luci-app-xrsense-1.0.2-r1.apk root@<router-ip>:/tmp/
+ssh root@<router-ip> 'sha256sum /tmp/luci-app-xrsense-1.0.2-r1.apk'
 
 # 在路由器 SSH 中安装（包未签名，需要 --allow-untrusted）
-apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.1-r1.apk
+apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.2-r1.apk
 ```
 
 安装完成即可 **直接使用 T0 实时监测**（无需重启）：
@@ -44,18 +44,28 @@ apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.1-r1.apk
 
 - 数据源：路由器本机 `iw dev <AP 接口> station dump`（只读），自动选择 AP 接口（优先 `ap-mld0`）；
   接口名会缓存在 `/tmp/xrsense/iface`，避免每次轮询都执行约 60 ms 的 `iw dev` 全量枚举。
-- 展示：存在判定、运动指数（0–4 量程图）、瞬时值、活跃站点数、站点 RSSI/ACK/Tx/Rx/inactive 表。
+- 展示：存在判定、运动指数（0–4 量程图）、瞬时值、活跃站点数、站点 RSSI/ACK/Tx/Rx/inactive 表；
+  系统卡片额外显示 CPU / CPU Die 温度（读取 `/sys/class/thermal/thermal_zone*/temp`，仅当温区存在时）。
 - 运动指数复用项目 T0 公式（`ack_avg` / `signal_avg` / `rx` 速率的 EWMA 高通波动；
   进入阈值 1.0、退出阈值 0.5，进入需 1.5 s、退出需 30 s 静默；无终端时运动归零）。
-- 页面通过 `rpcd` 的 `fs.exec` 调用 `/usr/libexec/xrsense-ctl status`，页面可见时约 1 Hz 轮询
+- 页面通过 `rpcd` 的 `fs.exec` 调用 `/usr/libexec/xrsense-ctl status`，页面可见时每 2 秒轮询
   （标签页隐藏时暂停）；因此数值是实时估算；完整 10 Hz 管线、区域校准、留出评估、事件与回放请使用桌面端 XRSense。
-- 长期运行资源控制（`1.0.1` 起）：
+- 长期运行资源控制（`1.0.1` 起，`1.0.2` 进一步降低 CPU）：
   - `status` 为纯只读调用，不挂载 debugfs、不写 flash、不写系统日志；
   - 模块文件 sha256 以 `mtime:size` 为键缓存在 `/tmp/xrsense/sha-*`，文件变化时自动重算；
-  - 单次 `status` 缓存命中时约 80 ms（1.0.0 约 170 ms），浏览器隐藏时不再轮询；
-  - 浏览器端按当前站点清理每 MAC 运动状态，使用单调时钟计算时间差，避免 NTP 跳变或随机 MAC 导致内存增长/状态冻结；
+  - `stations` 解析合并进最终单个 `jq` 进程；单次 `status` 约 0.07 s CPU
+    （1.0.0 约 170 ms、1.0.1 约 80 ms）；配合 2 秒轮询，平均约占单核 3–4%（四核整机约 1%）；
+  - 浏览器隐藏时不再轮询；浏览器端按当前站点清理每 MAC 运动状态，使用单调时钟计算时间差，
+    避免 NTP 跳变或随机 MAC 导致内存增长/状态冻结；
   - 运行期数据只落在 `/tmp/xrsense/`（重启清空）：至多 1 个 `spectrum.dump`（每次抓取覆盖）、
     3 个 sha 缓存、1 个接口缓存、可选的重启标记；抓取使用互斥锁，避免并发触发内核抓取。
+- CPU / 温度实测（Gemtek XR1710G，4× Cortex-A53，ImmortalWrt 20261203 / 6.18.60）：
+  - 温区：`cpu-thermal` trip `hot=95°C` / `critical=120°C`，`cpu-die-thermal` 无 trip；
+  - 空闲/轻载：`cpu-thermal` 约 58–62°C，`cpu-die-thermal` 约 65–69°C；1 Hz 轮询 60 秒温升约 1–2°C，
+    2 秒轮询 31 秒温度基本不变；远低于 95°C 告警，无降频/过热事件；
+  - 另有一路 `nct7802` `temp2` 读数为 127.875°C，但该通道 `temp2_fault=1`（未接传感器），
+    为无效读数；同芯片 `temp1`/`temp4` 约 47°C；
+  - T1 IQ 抓取（2048×4，约 3 秒）本身仅耗约 0.05 s CPU，温度基本无变化。
 
 ### 2.2 频谱模块（T1）
 
@@ -132,8 +142,8 @@ apk del luci-app-xrsense
 
 ```bash
 bash firmware/scripts/build_plugin.sh
-# 输出：firmware/out/luci-app-xrsense-1.0.1-r1.apk
-# 可选版本号：XRS_PLUGIN_VERSION=1.0.1-r2 bash firmware/scripts/build_plugin.sh
+# 输出：firmware/out/luci-app-xrsense-1.0.2-r1.apk
+# 可选版本号：XRS_PLUGIN_VERSION=1.0.2-r2 bash firmware/scripts/build_plugin.sh
 ```
 
 插件源码位于 `firmware/openwrt/luci-app-xrsense/`：
@@ -152,7 +162,7 @@ files/usr/share/xrsense/NOTICE               许可与归属说明
 
 ## 6. 验证记录（参考 XR1710G 实测）
 
-- 安装：`apk add --allow-untrusted --no-network /tmp/luci-app-xrsense-1.0.1-r1.apk` 成功，
+- 安装：`apk add --allow-untrusted --no-network /tmp/luci-app-xrsense-1.0.2-r1.apk` 成功，
   文件属主 `root:root`，`/usr/libexec/xrsense-ctl` 可执行，LuCI 静态视图 HTTP 200；
 - 状态：`compatible=true`、`model=Gemtek XR1710G`、`kernel=6.18.60`、`arch=aarch64`、
   `spectrum_ready=true`、`bundle_installed=true`、`backup_exists=true`；
@@ -167,5 +177,8 @@ files/usr/share/xrsense/NOTICE               许可与归属说明
   2048×4 抓取 65,664 字节、`dump` base64 87,552 字符合法 JSON；200 次 `status` + 4 次抓取 + 4 次 dump
   压测后 overlay 用量不变（无 flash 写入）、`/tmp` 仅增加单个 dump 与小型缓存、日志/内存稳定；
   Node 模拟 200 次随机 MAC 轮换后浏览器状态仅保留当前站点。
+- 资源与温度（`1.0.2-r1`）：`status` 合并为单 jq 后 20 次串行约 1.3 s（约 0.07 s CPU/次），
+  输出新增 `system.cpu_temp_c` / `system.cpu_die_temp_c`；2 秒轮询 15 次（31 秒）共耗 1.06 s CPU，
+  约合单核 3.4%（整机约 0.85%），期间温度基本不变；温度读数与上文阈值一致，无过热。
 - 未在本轮自动验证：回滚动作（会恢复原模块并需要重启，避免中断路由器）、LuCI 登录后的
   页面交互（需要路由器管理员密码）。

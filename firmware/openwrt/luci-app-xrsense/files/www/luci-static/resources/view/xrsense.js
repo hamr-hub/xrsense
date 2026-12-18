@@ -5,6 +5,7 @@
 'require ui';
 
 var CTL = '/usr/libexec/xrsense-ctl';
+var POLL_SECONDS = 2;
 var MOTION = {
 	enterTh: 1.0,
 	exitTh: 0.5,
@@ -499,6 +500,7 @@ return view.extend({
 		refs.sysModel = E('span', {}, '—');
 		refs.sysKernel = E('span', {}, '—');
 		refs.sysArch = E('span', {}, '—');
+		refs.sysTemp = E('span', {}, '—');
 		refs.sysIface = E('span', {}, '—');
 		refs.sysDistro = E('span', { 'style': 'font-size:12px;color:#666;' }, '');
 
@@ -728,6 +730,12 @@ return view.extend({
 			refs.sysModel.textContent = sys.model || '—';
 			refs.sysKernel.textContent = sys.kernel || '—';
 			refs.sysArch.textContent = sys.arch || '—';
+			var temps = [];
+			if (sys.cpu_temp_c !== null && sys.cpu_temp_c !== undefined)
+				temps.push(fmt(sys.cpu_temp_c, 1) + ' °C');
+			if (sys.cpu_die_temp_c !== null && sys.cpu_die_temp_c !== undefined)
+				temps.push(fmt(sys.cpu_die_temp_c, 1) + ' °C');
+			refs.sysTemp.textContent = temps.length ? temps.join(' / ') : '—';
 			refs.sysIface.textContent = iface.name || '—';
 			refs.sysDistro.textContent = sys.distro || '';
 
@@ -781,7 +789,7 @@ return view.extend({
 			refs.stMotion.textContent = fmt(m.motion, 2) + (m.warming ? '（预热中）' : '');
 			refs.stInstant.textContent = fmt(m.instant, 2);
 			refs.stActive.textContent = String(m.active);
-			refs.stTs.textContent = '更新于 ' + new Date().toLocaleTimeString() + ' · 1 Hz 轮询';
+			refs.stTs.textContent = '更新于 ' + new Date().toLocaleTimeString() + ' · 每 ' + POLL_SECONDS + ' 秒轮询';
 			drawSpark(m.history);
 
 			// stations
@@ -808,6 +816,7 @@ return view.extend({
 					E('div', { 'class': 'cbi-value' }, [E('div', { 'class': 'cbi-value-title', 'style': 'width:7em;' }, '型号'), E('div', { 'class': 'cbi-value-field' }, refs.sysModel)]),
 					E('div', { 'class': 'cbi-value' }, [E('div', { 'class': 'cbi-value-title', 'style': 'width:7em;' }, '内核'), E('div', { 'class': 'cbi-value-field' }, refs.sysKernel)]),
 					E('div', { 'class': 'cbi-value' }, [E('div', { 'class': 'cbi-value-title', 'style': 'width:7em;' }, '架构'), E('div', { 'class': 'cbi-value-field' }, refs.sysArch)]),
+					E('div', { 'class': 'cbi-value' }, [E('div', { 'class': 'cbi-value-title', 'style': 'width:7em;' }, '温度'), E('div', { 'class': 'cbi-value-field' }, refs.sysTemp)]),
 					E('div', { 'class': 'cbi-value' }, [E('div', { 'class': 'cbi-value-title', 'style': 'width:7em;' }, 'AP 接口'), E('div', { 'class': 'cbi-value-field' }, refs.sysIface)]),
 					refs.sysDistro
 				]),
@@ -821,7 +830,7 @@ return view.extend({
 					refs.spark,
 					E('div', { 'style': 'margin-top:.35em;' }, refs.stTs),
 					E('div', { 'style': 'font-size:12px;color:#666;margin-top:.3em;' },
-						'运动指数来自 ack_avg / signal_avg / rx 速率的高通波动（阈值 进入 1.0 / 退出 0.5，进入需 1.5 s、退出需 30 s 静默）。仅基于当前页面轮询，约 1 Hz；完整 10 Hz 管线请用桌面端 XRSense。'),
+						'运动指数来自 ack_avg / signal_avg / rx 速率的高通波动（阈值 进入 1.0 / 退出 0.5，进入需 1.5 s、退出需 30 s 静默）。仅基于当前页面轮询，每 ' + POLL_SECONDS + ' 秒一次（标签页隐藏时暂停）；完整 10 Hz 管线请用桌面端 XRSense。'),
 					refs.pollError
 				]),
 				card('频谱模块（T1）', [
@@ -888,7 +897,7 @@ return view.extend({
 			}).catch(function(err) {
 				refs.pollError.textContent = '刷新失败：' + String(err.message || err);
 			});
-		}, 1);
+		}, POLL_SECONDS);
 
 		return root;
 	},

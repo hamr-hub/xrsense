@@ -94,9 +94,11 @@ detect_iface() {
 	printf '%s' "$iface"
 }
 
-stations_json() {
-	local iface="$1" raw
-	raw="$(iw dev "$iface" station dump 2>/dev/null | awk '
+# Emit one tab-separated line per associated station; converted to JSON by
+# the single jq invocation in do_status to avoid an extra jq process per poll.
+stations_tsv() {
+	local iface="$1"
+	iw dev "$iface" station dump 2>/dev/null | awk '
 		function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
 		function firstnum(s) { s = trim(s); sub(/[ \t].*$/, "", s); return s }
 		function emit() {
@@ -133,28 +135,14 @@ stations_json() {
 			else if (k == "tx retries") retries = firstnum(v)
 		}
 		END { emit() }
-	' 2>/dev/null)"
-	printf '%s\n' "$raw" | jq -R -s '
-		split("\n") | map(select(length > 0) | split("\t") | {
-			mac: .[0],
-			signal: (if .[1] == "" then null else (.[1] | tonumber) end),
-			signal_avg: (if .[2] == "" then null else (.[2] | tonumber) end),
-			ack: (if .[3] == "" then null else (.[3] | tonumber) end),
-			ack_avg: (if .[4] == "" then null else (.[4] | tonumber) end),
-			rx_kbps: (if .[5] == "" then null else ((.[5] | tonumber) * 1000 | round) end),
-			tx_kbps: (if .[6] == "" then null else ((.[6] | tonumber) * 1000 | round) end),
-			inactive_ms: (if .[7] == "" then null else (.[7] | tonumber) end),
-			connected_s: (if .[8] == "" then null else (.[8] | tonumber) end),
-			rx_packets: (if .[9] == "" then null else (.[9] | tonumber) end),
-			tx_packets: (if .[10] == "" then null else (.[10] | tonumber) end),
-			tx_retries: (if .[11] == "" then null else (.[11] | tonumber) end)
-		})'
+	'
 }
 
 do_status() {
 	local kver mach model board distro iface mod_path cur_sha bundle_sha backup_sha
 	local dbg spectrum_ready kernel_ok compatible bundle_installed reboot_required
-	local loaded backup_exists can_install can_rollback stations
+	local loaded backup_exists can_install can_rollback stations_raw
+	local z ztype ztemp cpu_temp cpu_die_temp
 
 	# Prefer shell builtins/redirections for the per-poll metadata reads to
 	# avoid spawning cat/sed/tr/uname on every status call.
@@ -221,15 +209,37 @@ do_status() {
 		can_rollback=true
 	fi
 
-	stations="$(stations_json "$iface" 2>/dev/null)"
-	[ -n "$stations" ] || stations='[]'
+	stations_raw="$(stations_tsv "$iface" 2>/dev/null)"
+
+	cpu_temp=""
+	cpu_die_temp=""
+	for z in /sys/class/thermal/thermal_zone*; do
+		[ -r "$z/type" ] || continue
+		IFS= read -r ztype < "$z/type" || continue
+		if [ "$ztype" = "cpu-thermal" ] || [ "$ztype" = "cpu-die-thermal" ]; then
+			ztemp=""
+			IFS= read -r ztemp < "$z/temp" || ztemp=""
+			case "$ztemp" in
+				''|*[!0-9]*) ztemp="" ;;
+			esac
+			if [ "$ztype" = "cpu-thermal" ]; then
+				cpu_temp="$ztemp"
+			else
+				cpu_die_temp="$ztemp"
+			fi
+		fi
+	done
+
+	[ -n "$cpu_temp" ] || cpu_temp="null"
+	[ -n "$cpu_die_temp" ] || cpu_die_temp="null"
 
 	jq -n \
 		--argjson ts "$(date +%s)" \
 		--arg model "$model" --arg board "$board" --arg distro "$distro" \
 		--arg kver "$kver" --arg mach "$mach" --arg expected_kver "$EXPECTED_KVER" \
 		--argjson kernel_ok "$kernel_ok" --argjson compatible "$compatible" \
-		--arg iface "$iface" --argjson stations "$stations" \
+		--arg iface "$iface" --arg stations_raw "$stations_raw" \
+		--argjson cpu_temp "$cpu_temp" --argjson cpu_die_temp "$cpu_die_temp" \
 		--arg mod_path "$mod_path" --argjson loaded "$loaded" \
 		--arg cur_sha "$cur_sha" --arg bundle_sha "$bundle_sha" --arg backup_sha "$backup_sha" \
 		--argjson bundle_installed "$bundle_installed" \
@@ -238,13 +248,29 @@ do_status() {
 		--argjson backup_exists "$backup_exists" \
 		--argjson can_install "$can_install" --argjson can_rollback "$can_rollback" \
 		--arg expected_bundled_sha "$EXPECTED_BUNDLED_SHA" '
+		($stations_raw | split("\n") | map(select(length > 0) | split("\t") | {
+			mac: .[0],
+			signal: (if .[1] == "" then null else (.[1] | tonumber) end),
+			signal_avg: (if .[2] == "" then null else (.[2] | tonumber) end),
+			ack: (if .[3] == "" then null else (.[3] | tonumber) end),
+			ack_avg: (if .[4] == "" then null else (.[4] | tonumber) end),
+			rx_kbps: (if .[5] == "" then null else ((.[5] | tonumber) * 1000 | round) end),
+			tx_kbps: (if .[6] == "" then null else ((.[6] | tonumber) * 1000 | round) end),
+			inactive_ms: (if .[7] == "" then null else (.[7] | tonumber) end),
+			connected_s: (if .[8] == "" then null else (.[8] | tonumber) end),
+			rx_packets: (if .[9] == "" then null else (.[9] | tonumber) end),
+			tx_packets: (if .[10] == "" then null else (.[10] | tonumber) end),
+			tx_retries: (if .[11] == "" then null else (.[11] | tonumber) end)
+		})) as $stations |
 		{
 			ok: true,
 			ts: $ts,
 			system: {
 				model: $model, board: $board, distro: $distro,
 				kernel: $kver, arch: $mach, expected_kernel: $expected_kver,
-				kernel_ok: $kernel_ok, compatible: $compatible
+				kernel_ok: $kernel_ok, compatible: $compatible,
+				cpu_temp_c: (if $cpu_temp == null then null else ($cpu_temp / 1000) end),
+				cpu_die_temp_c: (if $cpu_die_temp == null then null else ($cpu_die_temp / 1000) end)
 			},
 			module: {
 				path: $mod_path, loaded: $loaded,

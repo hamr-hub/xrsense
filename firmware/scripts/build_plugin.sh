@@ -5,7 +5,7 @@
 # Uses the host apk binary from the OpenWrt build cache (xrs-fw-cache) and
 # packages the files directly, so no dependency rebuild is needed.
 # Prerequisite: firmware/out/mt7996e.ko (built by build_in_docker.sh).
-# Output: firmware/out/luci-app-xrsense-1.0.1-r1.apk
+# Output: firmware/out/luci-app-xrsense-1.0.2-r1.apk
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -13,7 +13,7 @@ PKG_SRC="$ROOT/firmware/openwrt/luci-app-xrsense"
 OUT="$ROOT/firmware/out"
 MODULE="$OUT/mt7996e.ko"
 EXPECTED_SHA="f9b4526eaec041c1e5b442348e49e2d029de36d882f7eb9e9ac55d9a5d89a4a9"
-VERSION="${XRS_PLUGIN_VERSION:-1.0.1-r1}"
+VERSION="${XRS_PLUGIN_VERSION:-1.0.2-r1}"
 IMAGE="${XRS_BUILD_IMAGE:-xrs-fw-builder:24.04}"
 CACHE_VOL="${XRS_BUILD_CACHE_VOL:-xrs-fw-cache}"
 
@@ -31,7 +31,7 @@ cp "$MODULE" "$PKG_SRC/files/usr/share/xrsense/mt7996e.ko"
 
 case "$VERSION" in
 	*-r*) ;;
-	*) echo "[xrs] XRS_PLUGIN_VERSION must look like 1.0.1-r1" >&2; exit 1 ;;
+	*) echo "[xrs] XRS_PLUGIN_VERSION must look like 1.0.2-r1" >&2; exit 1 ;;
 esac
 
 echo "[xrs] packaging luci-app-xrsense $VERSION with apk mkpkg"
