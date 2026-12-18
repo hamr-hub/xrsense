@@ -17,6 +17,7 @@ BACKUP_DIR="/root/xrs-backup"
 BACKUP="$BACKUP_DIR/mt7996e.ko.orig"
 STATE_DIR="/tmp/xrsense"
 DUMP="$STATE_DIR/spectrum.dump"
+LIVE_JSON="$STATE_DIR/live.json"
 REBOOT_FLAG="$STATE_DIR/reboot-required"
 
 sha_of() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
@@ -209,7 +210,27 @@ do_status() {
 		can_rollback=true
 	fi
 
-	stations_raw="$(stations_tsv "$iface" 2>/dev/null)"
+	now_s="$(date +%s)"
+	live_json=""
+	live_fresh=false
+	if [ -r "$LIVE_JSON" ]; then
+		live_mtime="$(stat -c %Y "$LIVE_JSON" 2>/dev/null || echo 0)"
+		case "$live_mtime" in ''|*[!0-9]*) live_mtime=0 ;; esac
+		if [ $((now_s - live_mtime)) -le 6 ]; then
+			live_json="$(cat "$LIVE_JSON" 2>/dev/null)"
+			if [ -n "$live_json" ]; then
+				live_fresh=true
+			fi
+		fi
+	fi
+	if [ "$live_fresh" = true ]; then
+		# The 10 Hz sensing daemon already published station telemetry;
+		# avoid running iw/awk on every status poll.
+		stations_raw=""
+	else
+		stations_raw="$(stations_tsv "$iface" 2>/dev/null)"
+		live_json="{}"
+	fi
 
 	cpu_temp=""
 	cpu_die_temp=""
@@ -234,7 +255,9 @@ do_status() {
 	[ -n "$cpu_die_temp" ] || cpu_die_temp="null"
 
 	jq -n \
-		--argjson ts "$(date +%s)" \
+		--argjson ts "$now_s" \
+		--argjson live "$live_json" \
+		--argjson live_fresh "$live_fresh" \
 		--arg model "$model" --arg board "$board" --arg distro "$distro" \
 		--arg kver "$kver" --arg mach "$mach" --arg expected_kver "$EXPECTED_KVER" \
 		--argjson kernel_ok "$kernel_ok" --argjson compatible "$compatible" \
@@ -260,8 +283,25 @@ do_status() {
 			connected_s: (if .[8] == "" then null else (.[8] | tonumber) end),
 			rx_packets: (if .[9] == "" then null else (.[9] | tonumber) end),
 			tx_packets: (if .[10] == "" then null else (.[10] | tonumber) end),
-			tx_retries: (if .[11] == "" then null else (.[11] | tonumber) end)
-		})) as $stations |
+			tx_retries: (if .[11] == "" then null else (.[11] | tonumber) end),
+			z: null,
+			active: ((.[7] == "") or ((.[7] | tonumber) < 5000))
+		})) as $iw_stations |
+		($live.stations // []) as $live_stations |
+		(if $live_fresh then $live_stations else $iw_stations end) as $stations |
+		(if $live_fresh then ($live + {available: true}) else {
+			available: false, ok: false, status: "offline", reason: "daemon_offline",
+			started: null, ts: null, iface: $iface,
+			daemon: { sample_hz: 10, rate_hz: null, ticks: 0, errors: 0, last_error: null },
+			presence: false, presence_seconds: 0, motion: 0, instant: 0,
+			warming: false, active_stations: [], station_count: 0,
+			thresholds: {
+				motion_enter: 1.0, motion_exit: 0.5,
+				presence_enter_s: 1.5, presence_exit_s: 30.0,
+				tau_slow: 8.0, tau_fast: 0.9, warmup_s: 5.0
+			},
+			stations: [], history: [], station_history: {}, events: []
+		} end) as $sense |
 		{
 			ok: true,
 			ts: $ts,
@@ -282,7 +322,12 @@ do_status() {
 				backup_exists: $backup_exists, backup_sha256: $backup_sha,
 				can_install: $can_install, can_rollback: $can_rollback
 			},
-			interface: { name: $iface, stations: $stations, station_count: ($stations | length) }
+			sense: $sense,
+			interface: {
+				name: $iface, stations: $stations,
+				station_count: ($stations | length),
+				source: (if $live_fresh then "sense" else "iw" end)
+			}
 		}'
 }
 

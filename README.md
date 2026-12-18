@@ -26,7 +26,7 @@ XRSense 从零实现了一条可运行、可复现、可审计的 WiFi 感知流
 - **DSP 与检测**：滑动窗口特征、空白基线噪声标定、运动估计、存在迟滞状态机、kNN 区域分类与时间块留出评估。
 - **T1 · 频谱 IQ**（可选内核模块）：MT7996 SPECTRUM UNI 命令抓取基带 IQ（debugfs → relay TLV → 用户态 FFT/动态谱），配套可复现的 Docker 交叉编译、vermagic 强校验、重启安装与回滚脚本。
 - **Web 分析台**：6 个视图（总览 / 实时信号 / 房间与定位 / 事件记录 / 数据与回放 / 系统设置），零 CDN、零构建依赖，离线可用。
-- **完整自检**：28 项 pytest + 合成端到端 `SELFTEST PASS`（校准 → 训练 → 存在/区域跟踪），真实采集 40 s 静默 fixture（MAC 已匿名化）回归。
+- **完整自检**：30 项 pytest + 合成端到端 `SELFTEST PASS`（校准 → 训练 → 存在/区域跟踪），真实采集 40 s 静默 fixture（MAC 已匿名化）回归。
 
 > 本项目是**工程与研究导向的开源参考实现**，不是医疗、安防或人身识别产品。请先读[能力与边界](#能力与边界诚实声明)。
 
@@ -89,7 +89,7 @@ scripts/run_server.sh --host 0.0.0.0 --port 8765   # 然后访问 http://<本机
 ### 自检与测试
 
 ```bash
-scripts/run_tests.sh        # pytest（28 项，约 10 s，不触碰路由器）
+scripts/run_tests.sh        # pytest（30 项，约 10 s，不触碰路由器）
 scripts/selftest.sh         # 合成端到端（校准→训练→存在/区域跟踪），约 95 s
 ```
 
@@ -153,14 +153,15 @@ PYTHONPATH=backend python -m xrs.cli iq-analyze examples/iq/my-dump.dump
 ## ImmortalWrt 插件（XR1710G，Release 安装包）
 
 针对 XR1710G（ImmortalWrt 20261203 / 内核 6.18.60 / aarch64）提供一个可直接安装的 LuCI 插件
-`luci-app-xrsense`（apk-tools v3 `.apk`）：装好即可在路由器上查看 T0 实时存在/运动/站点表、
-一键抓取 T1 频谱 IQ 并在浏览器内查看 FFT 预览与下载 dump；内置频谱补丁模块，按需启用
-（先备份原模块，可一键回滚；写入后需重启生效）。
+`luci-app-xrsense`（apk-tools v3 `.apk`）：内置 10 Hz 感知守护进程（ucode + nl80211，无终端时
+明确显示“无法判定”而不是误报“无人”），LuCI 页面为与桌面 Web 分析台统一的 5 视图深色仪表盘
+（总览 / 实时信号 / 事件记录 / 频谱抓取 / 系统与模块），支持一键抓取 T1 频谱 IQ 并在浏览器内
+查看 FFT 预览与下载 dump；内置频谱补丁模块，按需启用（先备份原模块，可一键回滚；写入后需重启生效）。
 
 ```bash
-# 从 GitHub Releases 下载 luci-app-xrsense-1.0.2-r1.apk 后：
-scp luci-app-xrsense-1.0.2-r1.apk root@<router-ip>:/tmp/
-ssh root@<router-ip> 'apk add --allow-untrusted /tmp/luci-app-xrsense-1.0.2-r1.apk'
+# 从 GitHub Releases 下载 luci-app-xrsense-1.1.0-r1.apk 后：
+scp luci-app-xrsense-1.1.0-r1.apk root@<router-ip>:/tmp/
+ssh root@<router-ip> 'apk add --allow-untrusted /tmp/luci-app-xrsense-1.1.0-r1.apk'
 # 打开 LuCI → 服务 → XRSense
 ```
 
@@ -175,7 +176,7 @@ web/               index.html · css/styles.css · js/app.js · js/charts.js（�
 firmware/          patches/ · docker/ · scripts/ · openwrt/luci-app-xrsense/（LuCI 插件源码）· README.md
 docs/              architecture.md · calibration_and_limits.md · wifi_sensing_capabilities.md · immortalwrt_plugin.md · assets/readme-hero.jpg
 examples/iq/       真实抓取的 IQ dump + 说明
-tests/             28 个 pytest 用例 + 40 s 静默真实采集 fixture（MAC 已匿名化）
+tests/             30 个 pytest 用例 + 40 s 静默真实采集 fixture（MAC 已匿名化）
 scripts/           run_server.sh · run_tests.sh · selftest.sh
 data/              运行时数据（SQLite、zones.json、recordings/）—— 已 gitignore，默认 72 h 清理原始样本
 ```

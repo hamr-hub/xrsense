@@ -234,8 +234,10 @@ class RouterSSHCollector:
                     self.status["rate_hz"] = round(
                         len(self._poll_times) / (self._poll_times[-1] - self._poll_times[0]), 1)
                 fail_backoff = 1.0
-                if samples:
-                    self.on_batch(samples)
+                # Always deliver the batch (even when empty) so the motion
+                # estimator decays and a presence session can expire after the
+                # last client disconnects instead of freezing forever.
+                self.on_batch(samples)
                 if self.on_status:
                     self.on_status(dict(self.status))
             except asyncio.CancelledError:

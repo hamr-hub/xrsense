@@ -1,0 +1,25 @@
+#!/bin/sh /etc/rc.common
+# XRSense router-side T0 sensing daemon (10 Hz nl80211 sampler).
+USE_PROCD=1
+
+START=80
+STOP=10
+
+start_service() {
+	mkdir -p /tmp/xrsense
+	procd_open_instance
+	procd_set_param command /usr/bin/ucode /usr/libexec/xrsense-sense
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+}
+
+stop_service() {
+	rm -f /tmp/xrsense/live.json.tmp 2>/dev/null
+}
+
+reload_service() {
+	stop
+	start
+}

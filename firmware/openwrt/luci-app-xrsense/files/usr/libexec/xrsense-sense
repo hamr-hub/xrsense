@@ -1,0 +1,575 @@
+// XRSense router-side T0 sensing daemon (10 Hz, ucode + nl80211).
+//
+// Reads associated-station link telemetry straight from nl80211 (no process
+// spawns, no iw parsing) and keeps the same motion / presence state machine
+// as backend/xrs/detectors.py:
+//   - motion index = EWMA high-pass fluctuation of ack_avg / signal_avg / log2(rx)
+//   - presence hysteresis: enter > 1.0 sustained 1.5 s, exit <= 0.5 for 30 s
+//   - warming 5 s, inactive stations (>= 5000 ms) excluded
+// State is published atomically to /tmp/xrsense/live.json (tmpfs only).
+//
+// Parity notes:
+//   - Empty station lists still advance the estimator/presence state so a
+//     disconnected client decays to "no_clients" and presence exits normally.
+//   - When a driver does not expose ack_signal(_avg), signal_avg is used as a
+//     fallback observable instead of silently reporting zero motion.
+import * as fs from "fs";
+import * as uloop from "uloop";
+import * as nl80211 from "nl80211";
+import * as math from "math";
+
+const STATE_DIR = "/tmp/xrsense";
+const LIVE_PATH = STATE_DIR + "/live.json";
+const LIVE_TMP = STATE_DIR + "/live.json.tmp";
+const TICK_MS = 100;
+const TARGET_HZ = 10;
+
+const ENTER_TH = 1.0;
+const EXIT_TH = 0.5;
+const ENTER_S = 1.5;
+const EXIT_S = 30.0;
+const TAU_SLOW = 8.0;
+const TAU_FAST = 0.9;
+const ACTIVE_MS = 5000.0;
+const WARMUP_S = 5.0;
+const W_ACK = 0.6;
+const W_SIG = 0.4;
+const W_RX = 0.25;
+const RX_CAP = 0.8;
+
+const MAX_HIST = 310;
+const MAX_SHIST = 155;
+const MAX_EVENTS = 30;
+const HIST_DT = 1.0;
+const SHIST_DT = 2.0;
+const RATE_WINDOW_S = 5.0;
+
+let g = {
+	st: {},
+	last_z: {},
+	last_seen: {},
+	fast_z: 0.0,
+	last_ts: null,
+	first_ts: null,
+	presence: false,
+	started_at: 0.0,
+	last_activity: 0.0,
+	enter_cand: null,
+	history: [],
+	station_history: {},
+	events: [],
+	last_hist_ts: 0.0,
+	last_shist_ts: 0.0,
+	rate_times: [],
+	ticks: 0,
+	errors: 0,
+	last_error: null,
+	sample_ms_ema: 0.0,
+	started: 0.0,
+	iface: "ap-mld0"
+};
+
+let timer = null;
+let written = { ts: -1.0, status: "", presence: null, count: -1 };
+
+function now_s() {
+	let c = clock();
+	return c[0] + c[1] / 1000000000.0;
+}
+
+function r3(v) {
+	return math.round(v * 1000) / 1000.0;
+}
+
+function maxd(a, b) {
+	return a > b ? a : b;
+}
+
+function mind(a, b) {
+	return a < b ? a : b;
+}
+
+function clampd(v, lo, hi) {
+	return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function numv(v) {
+	if (v == null)
+		return null;
+	let t = type(v);
+	if (t == "int" || t == "double" || t == "int64" || t == "uint64")
+		return +v;
+	return null;
+}
+
+function dbm(v) {
+	v = numv(v);
+	if (v == null)
+		return null;
+	// Some nl80211 bindings expose mBm (x100); normalise to dBm.
+	if (v < -150)
+		v = v / 100.0;
+	return v;
+}
+
+function rateKbps(v) {
+	if (v == null)
+		return null;
+	if (type(v) == "int" || type(v) == "double")
+		return math.round(v * 100);
+	if (type(v) == "int64" || type(v) == "uint64")
+		return math.round(+v * 100);
+	let b = numv(v.bitrate);
+	if (b == null && v.bitrate != null)
+		b = numv(v.bitrate.bitrate);
+	if (b == null)
+		return null;
+	// cfg80211 bitrate unit is 100 kbps.
+	return math.round(b * 100);
+}
+
+function stationInfo(rec) {
+	let si = rec.sta_info != null ? rec.sta_info : rec;
+	let mac = rec.mac;
+	if (mac == null)
+		mac = si.mac;
+	if (mac == null)
+		return null;
+	mac = lc(sprintf("%s", mac));
+	let ack = dbm(si.ack_signal);
+	let ackAvg = dbm(si.ack_signal_avg);
+	let sig = dbm(si.signal);
+	let sigAvg = dbm(si.signal_avg);
+	let inact = numv(si.inactive_time);
+	let active = true;
+	if (inact != null && !(inact < ACTIVE_MS))
+		active = false;
+	return {
+		mac: mac,
+		signal: sig,
+		signal_avg: sigAvg,
+		ack: ack,
+		ack_avg: ackAvg,
+		rx_kbps: rateKbps(si.rx_bitrate),
+		tx_kbps: rateKbps(si.tx_bitrate),
+		inactive_ms: inact,
+		connected_s: numv(si.connected_time),
+		rx_packets: numv(si.rx_packets),
+		tx_packets: numv(si.tx_packets),
+		tx_retries: numv(si.tx_retries),
+		tx_failed: numv(si.tx_failed),
+		rx_bytes: numv(si.rx_bytes),
+		tx_bytes: numv(si.tx_bytes),
+		active: active,
+		z: 0.0
+	};
+}
+
+function detectIface() {
+	try {
+		let list = nl80211.request(nl80211.const.NL80211_CMD_GET_INTERFACE,
+			nl80211.const.NLM_F_DUMP, {});
+		if (list != null && type(list) == "array") {
+			let fallback = null;
+			for (let it in list) {
+				if (it == null)
+					continue;
+				let name = it.ifname != null ? it.ifname : it.dev;
+				if (name == null)
+					continue;
+				if (name == "ap-mld0")
+					return name;
+				if (it.iftype == 3 && fallback == null)
+					fallback = name;
+			}
+			if (fallback != null)
+				return fallback;
+		}
+	} catch (e) {
+		// keep previous interface name
+	}
+	return g.iface != null ? g.iface : "ap-mld0";
+}
+
+function fetchStations(iface) {
+	let out = [];
+	let raw = nl80211.request(nl80211.const.NL80211_CMD_GET_STATION,
+		nl80211.const.NLM_F_DUMP, { dev: iface });
+	if (raw == null || type(raw) != "array")
+		return out;
+	for (let rec in raw) {
+		if (rec == null)
+			continue;
+		let s = stationInfo(rec);
+		if (s != null)
+			push(out, s);
+	}
+	return out;
+}
+
+function motionUpdate(stations, ts) {
+	if (g.first_ts == null)
+		g.first_ts = ts;
+	let warming = (ts - g.first_ts) < WARMUP_S;
+	let dt = 0.1;
+	if (g.last_ts != null)
+		dt = clampd(ts - g.last_ts, 0.01, 2.0);
+	g.last_ts = ts;
+
+	let zs = [];
+	let active = [];
+	let seen = {};
+	let aSlow = 1.0 - math.exp(-maxd(dt, 0.01) / TAU_SLOW);
+
+	for (let s in stations) {
+		let mac = s.mac;
+		seen[mac] = true;
+		let ack = s.ack_avg;
+		if (ack == null)
+			ack = s.ack;
+		if (ack == null)
+			ack = s.signal_avg;
+		if (ack == null)
+			ack = s.signal;
+		let sig = s.signal_avg;
+		if (sig == null)
+			sig = s.signal;
+		let rx = s.rx_kbps;
+		let st = g.st[mac];
+		if (st == null) {
+			st = {
+				slow_ack: ack,
+				slow_sig: sig,
+				slow_logrx: null,
+				prev_ack: ack,
+				prev_sig: sig,
+				prev_rx: rx
+			};
+			g.st[mac] = st;
+		}
+		let z = 0.0;
+		if (ack != null && sig != null) {
+			if (st.slow_ack == null)
+				st.slow_ack = ack;
+			if (st.slow_sig == null)
+				st.slow_sig = sig;
+			if (st.slow_ack != null && st.slow_sig != null) {
+				let hpAck = ack - st.slow_ack;
+				let hpSig = sig - st.slow_sig;
+				st.slow_ack += aSlow * hpAck;
+				st.slow_sig += aSlow * hpSig;
+				z = W_ACK * math.abs(hpAck) / maxd(0.3, 1.0) +
+				    W_SIG * math.abs(hpSig) / maxd(0.3, 1.0);
+				if (rx != null && rx > 0) {
+					let lrx = math.log2(rx);
+					if (st.slow_logrx == null)
+						st.slow_logrx = lrx;
+					let hpRx = lrx - st.slow_logrx;
+					st.slow_logrx += aSlow * hpRx;
+					z += W_RX * mind(RX_CAP, math.abs(hpRx));
+				}
+				z = clampd(z, 0.0, 6.0);
+			}
+		}
+		st.prev_ack = ack;
+		st.prev_sig = sig;
+		st.prev_rx = rx;
+		let zr = r3(z);
+		g.last_z[mac] = zr;
+		s.z = zr;
+		if (s.active != false) {
+			s.active = true;
+			push(zs, z);
+			push(active, mac);
+		} else {
+			s.active = false;
+		}
+		g.last_seen[mac] = ts;
+	}
+
+	// Drop state for clients that disappeared from the station dump.
+	let gone = [];
+	for (let mac, st in g.st) {
+		if (seen[mac] == null)
+			push(gone, mac);
+	}
+	for (let mac in gone) {
+		delete g.st[mac];
+		delete g.last_z[mac];
+	}
+
+	let sum = 0.0;
+	for (let z in zs)
+		sum += z;
+	let inst = length(zs) ? sum / length(zs) : 0.0;
+	if (warming) {
+		g.fast_z = inst;
+	} else {
+		let aFast = 1.0 - math.exp(-dt / TAU_FAST);
+		g.fast_z += aFast * (inst - g.fast_z);
+	}
+	return { motion: r3(g.fast_z), instant: r3(inst), warming: warming, active: active };
+}
+
+function presenceUpdate(ts, motion, warming) {
+	if (warming)
+		return null;
+	if (!g.presence) {
+		if (motion > ENTER_TH) {
+			if (g.enter_cand == null) {
+				g.enter_cand = ts;
+			} else if (ts - g.enter_cand >= ENTER_S) {
+				g.presence = true;
+				g.started_at = ts;
+				g.last_activity = ts;
+				g.enter_cand = null;
+				return "enter";
+			}
+		} else {
+			g.enter_cand = null;
+		}
+	} else {
+		if (motion > EXIT_TH)
+			g.last_activity = ts;
+		if (ts - g.last_activity >= EXIT_S) {
+			g.presence = false;
+			g.enter_cand = null;
+			return "exit";
+		}
+	}
+	return null;
+}
+
+function pushEvent(ev) {
+	push(g.events, ev);
+	if (length(g.events) > MAX_EVENTS)
+		g.events = slice(g.events, length(g.events) - MAX_EVENTS);
+}
+
+function recordHistory(ts, stations) {
+	if (ts - g.last_hist_ts >= HIST_DT) {
+		g.last_hist_ts = ts;
+		push(g.history, [math.floor(ts), r3(g.fast_z)]);
+		if (length(g.history) > MAX_HIST)
+			g.history = slice(g.history, length(g.history) - MAX_HIST);
+	}
+	if (ts - g.last_shist_ts >= SHIST_DT) {
+		g.last_shist_ts = ts;
+		for (let s in stations) {
+			let h = g.station_history[s.mac];
+			if (h == null) {
+				h = [];
+				g.station_history[s.mac] = h;
+			}
+			let ack = s.ack_avg != null ? s.ack_avg : s.ack;
+			let sig = s.signal_avg != null ? s.signal_avg : s.signal;
+			let rxMbps = null;
+			if (s.rx_kbps != null)
+				rxMbps = math.round(s.rx_kbps / 100.0) / 10.0;
+			push(h, [
+				math.floor(ts),
+				ack != null ? r3(ack) : null,
+				sig != null ? r3(sig) : null,
+				rxMbps,
+				s.z != null ? r3(s.z) : null
+			]);
+			if (length(h) > MAX_SHIST)
+				g.station_history[s.mac] = slice(h, length(h) - MAX_SHIST);
+		}
+		// keep history only for stations seen in the last 2 minutes
+		let drop = [];
+		for (let mac, h in g.station_history) {
+			let seen = g.last_seen[mac];
+			if (seen == null || ts - seen > 120.0)
+				push(drop, mac);
+		}
+		for (let mac in drop)
+			delete g.station_history[mac];
+	}
+}
+
+function buildLive(ts, stations, m) {
+	let n = length(stations);
+	let nactive = length(m.active);
+	let reason, status;
+	if (n == 0) {
+		reason = "no_clients";
+		status = "no_clients";
+	} else if (nactive == 0) {
+		reason = "no_active";
+		status = "no_active";
+	} else if (m.warming) {
+		reason = "warming";
+		status = "warming";
+	} else if (g.presence) {
+		reason = "ok";
+		status = "active";
+	} else {
+		reason = "ok";
+		status = "quiet";
+	}
+	let outStations = [];
+	for (let s in stations) {
+		push(outStations, {
+			mac: s.mac,
+			signal: s.signal,
+			signal_avg: s.signal_avg,
+			ack: s.ack,
+			ack_avg: s.ack_avg,
+			rx_kbps: s.rx_kbps,
+			tx_kbps: s.tx_kbps,
+			inactive_ms: s.inactive_ms,
+			connected_s: s.connected_s,
+			rx_packets: s.rx_packets,
+			tx_packets: s.tx_packets,
+			tx_retries: s.tx_retries,
+			tx_failed: s.tx_failed,
+			rx_bytes: s.rx_bytes,
+			tx_bytes: s.tx_bytes,
+			z: s.z,
+			active: s.active
+		});
+	}
+	let rateHz = null;
+	if (length(g.rate_times) > 1) {
+		let span = g.rate_times[length(g.rate_times) - 1] - g.rate_times[0];
+		if (span >= 0.5)
+			rateHz = math.round(length(g.rate_times) * 10.0 / span) / 10.0;
+	}
+	return {
+		ok: true,
+		version: 1,
+		ts: r3(ts),
+		started: r3(g.started),
+		iface: g.iface,
+		daemon: {
+			sample_hz: TARGET_HZ,
+			rate_hz: rateHz,
+			ticks: g.ticks,
+			errors: g.errors,
+			last_error: g.last_error,
+			sample_ms: r3(g.sample_ms_ema)
+		},
+		status: status,
+		reason: reason,
+		presence: g.presence,
+		presence_seconds: g.presence ? r3(ts - g.started_at) : 0,
+		motion: r3(g.fast_z),
+		instant: m.instant,
+		warming: m.warming,
+		active_stations: m.active,
+		station_count: n,
+		thresholds: {
+			motion_enter: ENTER_TH,
+			motion_exit: EXIT_TH,
+			presence_enter_s: ENTER_S,
+			presence_exit_s: EXIT_S,
+			tau_slow: TAU_SLOW,
+			tau_fast: TAU_FAST,
+			warmup_s: WARMUP_S
+		},
+		stations: outStations,
+		history: g.history,
+		station_history: g.station_history,
+		events: g.events
+	};
+}
+
+function writeLive(out) {
+	try {
+		fs.writefile(LIVE_TMP, sprintf("%J\n", out));
+		fs.rename(LIVE_TMP, LIVE_PATH);
+		return true;
+	} catch (e) {
+		g.errors++;
+		g.last_error = sprintf("write: %s", e);
+		return false;
+	}
+}
+
+function maybeWrite(out, force) {
+	let now = out.ts;
+	if (force || now - written.ts >= 1.0 || out.status != written.status ||
+	    out.presence != written.presence || out.station_count != written.count) {
+		if (writeLive(out)) {
+			written.ts = now;
+			written.status = out.status;
+			written.presence = out.presence;
+			written.count = out.station_count;
+		}
+	}
+}
+
+function tickOnce() {
+	let ts = now_s();
+	g.ticks++;
+
+	if (g.ticks == 1 || (g.ticks % 50) == 0)
+		g.iface = detectIface();
+
+	let stations = [];
+	let sampleStart = clock();
+	try {
+		stations = fetchStations(g.iface);
+		let sampleEnd = clock();
+		let ms = (sampleEnd[0] - sampleStart[0]) * 1000.0 +
+		         (sampleEnd[1] - sampleStart[1]) / 1000000.0;
+		if (ms < 0)
+			ms = 0;
+		if (g.sample_ms_ema <= 0)
+			g.sample_ms_ema = ms;
+		else
+			g.sample_ms_ema = g.sample_ms_ema * 0.9 + ms * 0.1;
+		g.last_error = null;
+	} catch (e) {
+		g.errors++;
+		g.last_error = sprintf("nl80211: %s", e);
+		stations = [];
+	}
+
+	let m = motionUpdate(stations, ts);
+	let trans = presenceUpdate(ts, m.motion, m.warming);
+	if (trans == "enter") {
+		pushEvent({ ts: r3(ts), kind: "presence_start", motion: m.motion });
+	} else if (trans == "exit") {
+		let dur = r3(ts - g.started_at);
+		pushEvent({ ts: r3(ts), kind: "presence_end", duration_s: dur });
+	}
+
+	recordHistory(ts, stations);
+
+	push(g.rate_times, ts);
+	while (length(g.rate_times) > 0 && ts - g.rate_times[0] > RATE_WINDOW_S)
+		g.rate_times = slice(g.rate_times, 1);
+
+	let out = buildLive(ts, stations, m);
+	maybeWrite(out, trans != null);
+}
+
+function tick() {
+	try {
+		tickOnce();
+	} catch (e) {
+		g.errors++;
+		g.last_error = sprintf("%s", e);
+	}
+	timer = uloop.timer(TICK_MS, tick);
+}
+
+try {
+	fs.mkdir(STATE_DIR);
+} catch (e) {
+	// already exists
+}
+try {
+	fs.unlink(LIVE_TMP);
+} catch (e) {
+	// no stale temp file
+}
+
+g.started = now_s();
+g.iface = detectIface();
+
+uloop.init();
+timer = uloop.timer(10, tick);
+uloop.run();

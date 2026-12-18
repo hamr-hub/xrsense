@@ -326,9 +326,25 @@ const OverviewView = {
     const snap = state.snapshot; const el = $('#view'); if (!snap || !el || !$('#ov-presence', el)) return;
     const pres = snap.presence;
     const pc = $('#ov-presence-card', el);
-    pc.className = `card kpi ${pres ? 'kpi-presence-on' : 'kpi-presence-off'}`;
-    $('#ov-presence', el).textContent = pres ? '有人' : '无人';
-    $('#ov-presence-sub', el).textContent = pres ? `已持续 ${fmtDur(snap.presence_seconds)}` : (snap.motion > 0.2 ? `检测到活动迹象（运动指数 ${snap.motion.toFixed(2)}）` : '环境静止');
+    const sr = snap.sensing_reason || '';
+    const unknown = snap.source === 'live' && (
+      snap.sensing_available === false ||
+      sr === 'no_clients' || sr === 'no_active' || sr === 'disconnected' || sr === 'starting');
+    const reasonText = {
+      no_clients: '当前没有已关联的 WiFi 终端（T0 需要至少一台已连接设备）',
+      no_active: '已关联终端处于休眠/空闲（inactive ≥ 5 s）',
+      disconnected: '路由器采集连接未建立',
+      starting: '采集连接建立中…',
+    }[sr] || '当前没有可用的链路遥测';
+    if (unknown) {
+      pc.className = 'card kpi kpi-presence-unknown';
+      $('#ov-presence', el).textContent = '无法判定';
+      $('#ov-presence-sub', el).textContent = reasonText;
+    } else {
+      pc.className = `card kpi ${pres ? 'kpi-presence-on' : 'kpi-presence-off'}`;
+      $('#ov-presence', el).textContent = pres ? '有人' : '无人';
+      $('#ov-presence-sub', el).textContent = pres ? `已持续 ${fmtDur(snap.presence_seconds)}` : (snap.motion > 0.2 ? `检测到活动迹象（运动指数 ${snap.motion.toFixed(2)}）` : '检测到终端但环境静止');
+    }
     $('#ov-zone', el).textContent = snap.zone ? zoneName(snap.zone) : (snap.model_ready ? (pres ? '定位中…' : '无人') : '未训练');
     const conf = snap.zone ? (snap.zone_confidence || 0) : 0;
     $('#ov-conf-bar', el).style.width = `${Math.round(conf * 100)}%`;
@@ -346,7 +362,9 @@ const OverviewView = {
     $('#ov-source', el).textContent = SOURCE_LABEL[src] || src;
     const ss = snap.source_status || {};
     const parts = [];
-    parts.push(`站点 ${Object.keys(snap.stations || {}).length}`);
+    const stN = Object.keys(snap.stations || {}).length;
+    parts.push(`站点 ${stN}`);
+    if (src === 'live' && stN === 0) parts.push('无关联终端');
     if (ss.rate_hz) parts.push(`采样 ${ss.rate_hz} Hz`);
     if (ss.latency_ms) parts.push(`延迟 ${ss.latency_ms} ms`);
     if (ss.connected === false && src !== 'idle') parts.push(ss.last_error ? '连接异常' : '连接中…');

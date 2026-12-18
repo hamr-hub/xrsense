@@ -181,19 +181,24 @@ class SensePipeline:
         self.source_status["mode"] = self.source_name
 
     # ------------------------------------------------------------- ingestion
-    def on_batch(self, samples: list[dict]) -> None:
-        """Called by collectors for every batch of station samples."""
-        if not samples:
-            return
+    def on_batch(self, samples: list[dict], ts: float | None = None) -> None:
+        """Called by collectors for every batch, including empty batches.
+
+        Empty batches are meaningful: they advance the motion decay and the
+        presence exit timer once all clients have disconnected.
+        """
         try:
-            self._on_batch(samples)
+            self._on_batch(samples or [], ts)
         except Exception as exc:  # noqa: BLE001 - never kill collector callbacks
             self.last_error = f"{type(exc).__name__}: {exc}"
             log.exception("on_batch failed: %s", exc)
 
-    def _on_batch(self, samples: list[dict]) -> None:
+    def _on_batch(self, samples: list[dict], ts: float | None = None) -> None:
         now = time.time()
-        ts = max(float(s.get("ts") or now) for s in samples)
+        if ts is None:
+            ts = max((float(s.get("ts") or now) for s in samples), default=now)
+        else:
+            ts = float(ts)
         # store in rings
         for s in samples:
             mac = s["station"]
@@ -204,15 +209,20 @@ class SensePipeline:
             dq.append(s)
             self.stations[mac] = s
         # recording + decimated persistence
-        if self._recording is not None and self._rec_fh is not None:
+        if samples and self._recording is not None and self._rec_fh is not None:
             for s in samples:
                 self._rec_fh.write(json.dumps(s, ensure_ascii=False) + "\n")
             self._recording["n_samples"] += len(samples)
-        if ts - self._last_sample_db >= 1.0 / max(0.5, self.s.db_hz):
+        if samples and ts - self._last_sample_db >= 1.0 / max(0.5, self.s.db_hz):
             self._last_sample_db = ts
             self.db.insert_samples(samples)
             # refresh "current" station values in snapshot view
             self.stations.update({s["station"]: s for s in samples})
+        # Expire stations that are no longer present in the link telemetry.
+        stale = [mac for mac, st in self.stations.items()
+                 if ts - float(st.get("ts") or 0.0) > 5.0]
+        for mac in stale:
+            self.stations.pop(mac, None)
 
         # --- motion & presence -------------------------------------------
         m = self.motion.update(samples, ts)
@@ -270,10 +280,13 @@ class SensePipeline:
         # --- snapshot + broadcast ----------------------------------------
         snap = self._build_snapshot(ts, motion, m)
         self.last_snapshot = snap
-        if ts - self._last_state_db >= 1.0 / max(0.5, self.s.db_hz):
-            self._last_state_db = ts
-            self.db.insert_state(ts, self.source_name, motion, self.presence.presence,
-                                 self.zone.current, self.zone.confidence)
+        # When there are no stations, avoid writing a zero state row at db_hz;
+        # only persist transitions / warming so idle storage stays bounded.
+        if samples or self.presence.presence or trans is not None or warming:
+            if ts - self._last_state_db >= 1.0 / max(0.5, self.s.db_hz):
+                self._last_state_db = ts
+                self.db.insert_state(ts, self.source_name, motion, self.presence.presence,
+                                     self.zone.current, self.zone.confidence)
         if ts - self._last_tick_bcast >= 0.18:
             self._last_tick_bcast = ts
             self._fire_and_forget({"type": "tick", "snapshot": snap})
@@ -287,9 +300,33 @@ class SensePipeline:
         out.sort(key=lambda x: x["ts"])
         return out
 
+    def _sensing_state(self, stations: int, active: int, warming: bool) -> tuple[bool, str]:
+        if self.source_name == "idle":
+            return False, "idle"
+        if self.source_name == "live":
+            ss = self.source_status or {}
+            if ss.get("connected") is False:
+                return False, "disconnected"
+            if "last_ok" in ss and ss.get("last_ok") is None:
+                return False, "starting"
+            if stations == 0:
+                return False, "no_clients"
+            if active == 0:
+                return False, "no_active"
+            if warming:
+                return True, "warming"
+            return True, "ok"
+        # synthetic / replay: occupancy is defined when station data exists
+        if stations == 0:
+            return False, "no_data"
+        return True, ("warming" if warming else "ok")
+
     def _build_snapshot(self, ts: float, motion: float, m: dict) -> dict:
         now = time.time()
         zdef = {z["id"]: z for z in self.zones.get("zones", [])}
+        sensing_available, sensing_reason = self._sensing_state(
+            len(self.stations), len(m.get("active_stations", [])),
+            bool(m.get("warming")))
         st_view = {}
         for mac, s in self.stations.items():
             st_view[mac] = {
@@ -333,11 +370,14 @@ class SensePipeline:
             },
             "source_status": self.source_status,
             "active_stations": m["active_stations"],
+            "sensing_available": sensing_available,
+            "sensing_reason": sensing_reason,
             "error": self.last_error,
         }
 
     def snapshot(self) -> dict:
         if not self.last_snapshot:
+            avail, reason = self._sensing_state(0, 0, False)
             return {
                 "t": time.time(), "server_t": time.time(), "source": self.source_name,
                 "synthetic": self.source_name == "synthetic",
@@ -349,7 +389,8 @@ class SensePipeline:
                     "motion_enter": self.presence.enter_th, "motion_exit": self.presence.exit_th,
                     "presence_enter_s": self.presence.enter_s,
                     "presence_exit_s": self.presence.exit_s},
-                "source_status": self.source_status, "active_stations": [], "error": self.last_error,
+                "source_status": self.source_status, "active_stations": [],
+                "sensing_available": avail, "sensing_reason": reason, "error": self.last_error,
             }
         snap = dict(self.last_snapshot)
         snap["server_t"] = time.time()

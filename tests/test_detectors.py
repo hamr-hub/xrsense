@@ -171,3 +171,23 @@ def test_zone_tracker_low_confidence_goes_stale():
     t += 1.5
     r = zt.step(t, samples, True, ["zoneA", "zoneB"])
     assert r == "zone_change" and zt.current is None
+
+
+def test_motion_estimator_empty_batches_decay_and_prune():
+    rng = np.random.default_rng(3)
+    est = MotionEstimator()
+    t = 500.0
+    for i in range(100):
+        est.update(_samples(t, -55.0, -56.0), t)
+        t += 0.1
+    for i in range(30):
+        ack = -55.0 + rng.choice([-3.0, 3.0])
+        est.update(_samples(t, ack, -56.0 + rng.choice([-2.0, 2.0])), t)
+        t += 0.1
+    assert est.last_station_z
+    for i in range(60):  # 6 s of empty batches
+        out = est.update([], t)
+        t += 0.1
+    assert out["motion"] < 0.5
+    assert out["active_stations"] == []
+    assert est.st == {} and est.last_station_z == {}

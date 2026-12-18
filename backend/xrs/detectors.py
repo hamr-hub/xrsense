@@ -107,12 +107,22 @@ class MotionEstimator:
         self.last_ts = ts
         zs: list[float] = []
         active_list: list[str] = []
+        present: set[str] = set()
         for s in samples:
             z, active = self._station_update(s, dt, ts)
-            self.last_station_z[s["station"]] = round(z, 3)
+            mac = s["station"]
+            present.add(mac)
+            self.last_station_z[mac] = round(z, 3)
             if active:
                 zs.append(z)
-                active_list.append(s["station"])
+                active_list.append(mac)
+        # Drop per-station state for clients that disappeared from the dump.
+        for mac in list(self.st):
+            if mac not in present:
+                self.st.pop(mac, None)
+        for mac in list(self.last_station_z):
+            if mac not in present:
+                self.last_station_z.pop(mac, None)
         self.active_stations = active_list
         inst = float(np.mean(zs)) if zs else 0.0
         if warming:

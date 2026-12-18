@@ -8,6 +8,21 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- LuCI plugin `1.1.0`: router-side 10 Hz sensing daemon
+  (`/usr/libexec/xrsense-sense`, ucode + nl80211, procd service
+  `/etc/init.d/xrsense` with boot autostart) sharing the desktop
+  `MotionEstimator` constants (`ack_avg`/`signal_avg`/Rx EWMA high-pass,
+  enter 1.0 for 1.5 s, exit 0.5 after 30 s quiet, 5 s warm-up) and atomically
+  writing bounded `/tmp/xrsense/live.json` (1 Hz motion history, 2 s station
+  history, last 30 presence events). `xrsense-ctl status` merges the fresh
+  live snapshot into a `sense` object and falls back to `iw` when stale.
+  LuCI page rebuilt as a 5-view dark dashboard matching the desktop Web
+  console (Overview / Live Signal / Events / Spectrum / System), polls every
+  2 s while visible, and reports `no_clients` / `no_active` / warming /
+  daemon offline as “无法判定” instead of a misleading “无人”.
+- Tests for empty telemetry batches: `MotionEstimator` decays and prunes
+  stations when clients disconnect, and `Pipeline.on_batch([])` advances
+  state and emits `sensing_available=false` / `sensing_reason=no_clients`.
 - `docs/wifi_sensing_capabilities.md`: capability levels, physical limits
   (bandwidth/wavelength), T0/T1/CSI comparison and WiFi CSI vs UWB/mmWave/vision
   trade-offs, including why facial features are out of scope.
@@ -22,6 +37,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Web console `live` overview no longer shows “无人/安静” when no WiFi client
+  is associated or the collector is disconnected; it shows “无法判定” with
+  the reason. Python pipeline now processes empty batches (decays motion,
+  exits presence, prunes stale stations) and the SSH collector forwards
+  every poll including empty station lists.
 - `xrs.cli iq-analyze` now emits complete, valid JSON for large spectrum
   dumps (previously truncated at 8000 characters).
 - LuCI plugin `1.0.2`: show CPU / CPU-die temperature in the system card,
